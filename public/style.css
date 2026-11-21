@@ -48,6 +48,8 @@ select {
 .nav button[aria-current] { background: #272d20; color: var(--accent); }
 .nav svg { width: 19px; height: 19px; }
 .top-profile { display: flex; align-items: center; gap: 7px; }
+.coach-trigger { padding-inline: 10px; }
+.coach-trigger svg { width: 17px; height: 17px; }
 .profile-control { display: flex; align-items: center; position: relative; min-height: 46px; border: 1px solid var(--line); border-radius: 11px; background: #1b1d1e; }
 .profile-control select { appearance: none; background: none; border: 0; cursor: pointer; font-size: .9rem; font-weight: 650; padding: 0 31px 0 45px; min-height: 44px; }
 .profile-control option { background: var(--panel); }
@@ -184,6 +186,18 @@ body:has(dialog[open]) { overflow: hidden; }
 .dialog-head h2 { font-size: clamp(1.16rem, 3.1vw, 1.5rem); line-height: 1.17; overflow-wrap: anywhere; }
 .dialog-head h2::first-letter { text-transform: uppercase; }
 .dialog-body { padding: 16px 20px 20px; display: grid; gap: 15px; }
+.coach-log { display: grid; gap: 14px; max-height: min(42dvh, 440px); overflow-y: auto; overscroll-behavior: contain; }
+.coach-log:empty { display: none; }
+.coach-turn { display: grid; gap: 10px; }
+.coach-question, .coach-answer { padding: 11px 13px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.coach-question { justify-self: end; max-width: 90%; background: #2b3223; }
+.coach-question small { display: block; margin-top: 6px; color: var(--muted); }
+.coach-answer { background: #222524; }
+.coach-log .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.coach-chat textarea { width: 100%; min-height: 76px; resize: vertical; }
+.coach-attachment { display: flex; align-items: center; gap: 9px; min-height: 44px; font-size: .9rem; }
+.coach-attachment input { width: 18px; height: 18px; min-height: 0; accent-color: var(--accent); }
+.coach-provider { font-size: .8rem; }
 .select-label { display: grid; gap: 7px; }
 .select-label select { width: 100%; text-overflow: ellipsis; }
 .detail-tabs button { flex: 1; }
@@ -219,16 +233,26 @@ body:has(dialog[open]) { overflow: hidden; }
 
 @media (max-width: 870px) {
   .top-inner, .shell { width: calc(100% - 40px); }
-  .top-inner { gap: 12px; }
+  .top-inner { gap: 8px; }
+  .nav button { padding-inline: 6px; gap: 5px; }
   .dashboard { grid-template-columns: minmax(0, 1fr) minmax(220px, 265px); gap: 14px; }
   .workout-panel, .tile { padding: 16px; }
+}
+
+@media (max-width: 1000px) {
+  .top .brand > span:last-child { display: none; }
+  .top-profile { gap: 2px; }
+  .profile-control select { padding-inline: 34px 22px; font-size: .83rem; }
+  .profile-control > svg { width: 14px; right: 6px; }
+  .top-profile .avatar { width: 23px; height: 23px; left: 6px; }
+  .coach-trigger { padding-inline: 8px; }
+  .coach-trigger svg { display: none; }
+  .icon-button.logout { min-width: 40px; }
 }
 
 @media (max-width: 690px) {
   .top-inner, .shell { width: calc(100% - 28px); }
   .top-inner { height: 63px; }
-  .top-profile { gap: 2px; }
-  .icon-button.logout { min-width: 40px; }
   .brand-mark { width: 33px; height: 33px; }
   .brand { gap: 7px; font-size: 1.08rem; }
   .nav { position: fixed; z-index: 2; inset: auto 0 0; justify-content: space-around; gap: 1px;
@@ -259,6 +283,7 @@ body:has(dialog[open]) { overflow: hidden; }
   .top-inner, .shell { width: calc(100% - 20px); }
   .top-inner { gap: 6px; }
   .brand-mark { display: none; }
+  .top .brand-mark { display: grid; }
   .hero { padding: 15px; }
   .exercise-weight small { display: none; }
 }

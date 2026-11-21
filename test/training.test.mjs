@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { exercises, profiles } from '../seed.mjs';
 import { bestPerDay } from '../public/progress.js';
+import { createCoach, createGigaChat } from '../coach.mjs';
 
 test('импорт сохраняет оригиналы, варианты и десятичные веса', async () => {
   const files = ['TrainingApp_1.txt', 'Training_app2.txt'];
@@ -47,6 +48,9 @@ test('импорт сохраняет оригиналы, варианты и д
   assert.equal(exercises['me-full-289'].title, exercises['me-split-70'].title);
   assert.equal(exercises['me-full-292'].title, exercises['me-split-153'].title);
   assert.match(exercises['me-split-153'].text, /^телега на ноги /);
+  assert.equal(exercises['irishka-full-25'].title, 'Сгибание рук с гантелями (бицепс)');
+  assert.equal(exercises['irishka-full-31'].title, 'Сгибание ног в тренажере (заднее бедро)');
+  assert.equal(exercises['irishka-full-31'].variants[0].id, 'irishka-full-31-1');
 });
 
 test('график берёт лучший вес за день при точном совпадении повторений', () => {
@@ -65,12 +69,58 @@ const me = { login: 'owner', password: 'a1t' };
 const irishka = { login: 'irishka', password: 'b2s' };
 const proxyOrigin = 'https://training.example.test';
 
+test('тренер запоминает переписку по аккаунту и добавляет подходы только к выбранному вопросу', async () => {
+  const db = new DatabaseSync(':memory:');
+  const sent = [];
+  try {
+    const coach = createCoach(db, {
+      attachJournal: profileId => `данные профиля ${profileId}`,
+      generate: async messages => { sent.push(messages); return 'Ответ тренера'; }
+    });
+    const first = { id: 'a'.repeat(32), message: 'Как делать планку?', profileId: 'irishka' };
+    const second = { id: 'b'.repeat(32), message: 'А с чего начать?' };
+    await coach.reply('me', first);
+    await coach.reply('me', first);
+    await coach.reply('me', second);
+    assert.equal(sent.length, 2);
+    assert.match(sent[0].at(-1).content, /данные профиля irishka/);
+    assert.deepEqual(sent[1].slice(1), [
+      { role: 'user', content: first.message }, { role: 'assistant', content: 'Ответ тренера' },
+      { role: 'user', content: second.message }
+    ]);
+    assert.deepEqual(coach.history('irishka').turns, []);
+    const reopened = createCoach(db, {});
+    assert.equal(reopened.history('me').turns.length, 2);
+    assert.equal(reopened.history('me').turns[0].profileId, 'irishka');
+    assert.equal(reopened.history('me').enabled, false);
+  } finally {
+    db.close();
+  }
+});
+
+test('GigaChat использует только Ultra для физлиц и прекращает запрос при исчерпании доступа', async () => {
+  const requests = [];
+  const giga = createGigaChat('test-only', async (url, headers, body) => {
+    requests.push({ url, headers, body });
+    if (url.endsWith('/oauth')) return { status: 200, data: { access_token: 'stub', expires_at: Date.now() + 60_000 } };
+    if (requests.length === 2) return { status: 200, data: { choices: [{ message: { content: '  Ответ  ' } }] } };
+    return { status: 402 };
+  });
+  const messages = [{ role: 'user', content: 'Тестовый вопрос' }];
+  assert.equal(await giga(messages), 'Ответ');
+  await assert.rejects(() => giga(messages), { status: 503 });
+  assert.equal(requests.length, 3);
+  assert.equal(requests[0].body, 'scope=GIGACHAT_API_PERS');
+  assert.equal(requests[1].headers.Authorization, 'Bearer stub');
+  assert.deepEqual(JSON.parse(requests[1].body), { model: 'GigaChat-3-Ultra', messages, max_tokens: 900 });
+});
+
 async function serve(db, originSetting) {
   const child = spawn(process.execPath, ['server.mjs'], {
     env: { ...process.env, TRAINING_HOST: '\t127.0.0.1 ', TRAINING_PORT: '0', TRAINING_DEMO: '0',
       TRAINING_ME_LOGIN: me.login, TRAINING_ME_PASSWORD: me.password,
       TRAINING_IRISHKA_LOGIN: irishka.login, TRAINING_IRISHKA_PASSWORD: irishka.password,
-      TRAINING_DB: db, TRAINING_HTTPS: '1', TRAINING_ORIGIN: originSetting },
+      TRAINING_DB: db, TRAINING_HTTPS: '1', TRAINING_ORIGIN: originSetting, TRAINING_GIGACHAT_KEY: '' },
     stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true
   });
   const done = once(child, 'exit');
@@ -140,6 +190,7 @@ test('два аккаунта ведут оба профиля и открыва
     const lift = 'irishka-full-13-1';
     const entry = { id: 'a'.repeat(32), variantId: lift, weight: 37.5, reps: 12 };
     assert.equal((await first('state')).status, 401);
+    assert.equal((await first('coach')).status, 401);
     assert.equal((await first('sets', 'POST', entry)).status, 401);
     assert.equal((await client(server.origin, `training_session=${oldToken}`)('state')).status, 401);
     assert.equal((await first('login', 'POST', me, 'https://example.invalid')).status, 403);
@@ -150,6 +201,8 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal((await second('login', 'POST', irishka)).status, 200);
     assert.equal((await first('state')).body.account.profileId, 'me');
     assert.equal((await second('state')).body.account.profileId, 'irishka');
+    assert.deepEqual((await first('coach')).body, { enabled: false, turns: [] });
+    assert.equal((await first('coach', 'POST', { id: '0'.repeat(32), message: 'Как делать планку?' })).status, 503);
 
     assert.equal((await first('sets', 'POST', entry)).status, 200);
     assert.equal((await first('sets', 'POST', entry)).status, 200);

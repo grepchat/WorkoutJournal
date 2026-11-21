@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { exercises, formerFullBodyDays, fullBodyWorkout, profiles } from './seed.mjs';
+import { CoachError, createCoach, createGigaChat } from './coach.mjs';
 
 const host = process.env.TRAINING_HOST?.trim() || '127.0.0.1';
 const port = Number(process.env.TRAINING_PORT ?? 3000);
@@ -88,8 +89,10 @@ const programItems = new Map([
   ...[...workoutDays.values()].flatMap(({ day }) => day.items)
 ].map(item => [item.id, item]));
 const allVariants = new Map(Object.values(exercises).flatMap(exercise =>
-  exercise.variants.map(variant => [variant.id, { ...variant, loggable: exercise.loggable !== false }])
+  exercise.variants.map(variant => [variant.id, { ...variant, exerciseId: exercise.id, loggable: exercise.loggable !== false }])
 ));
+const gigaKey = process.env.TRAINING_GIGACHAT_KEY?.trim();
+const coach = createCoach(db, { attachJournal, generate: !demo && gigaKey ? createGigaChat(gigaKey) : undefined });
 const noteKeys = new Set([
   ...Object.keys(exercises),
   ...profiles.flatMap(profile => profile.notes.map(note => `${profile.id}-${note.id}`))
@@ -188,6 +191,22 @@ function validWeight(weight) {
 }
 
 const customExercise = id => db.prepare('SELECT * FROM custom_exercises WHERE id = ?').get(id);
+
+function attachJournal(profileId) {
+  const profile = profiles.find(person => person.id === profileId);
+  if (!profile) throw new CoachError(400, 'Профиль не найден.');
+  const entries = db.prepare(`
+    SELECT variant_id, weight, reps, recorded_at FROM sets WHERE variant_id LIKE ?
+    ORDER BY recorded_at DESC, rowid DESC LIMIT 8
+  `).all(`${profile.id}-%`);
+  const sets = entries.map(({ variant_id, weight, reps, recorded_at }) => {
+    const variant = allVariants.get(variant_id);
+    const title = variant ? exercises[variant.exerciseId].title : customExercise(variant_id.slice(0, -2))?.title;
+    const name = variant && variant.name !== title ? variant.name : undefined;
+    return { exercise: title ?? 'Упражнение', variant: name, weight_kg: weight, reps, recorded_at };
+  });
+  return JSON.stringify({ profile: profile.name, sets });
+}
 
 function placedExercise(id) {
   const source = programItems.get(id);
@@ -381,6 +400,11 @@ async function api(request, response, path) {
     if (session.tokenHash) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(session.tokenHash);
     return send(response, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
   }
+  if (path === '/api/coach') {
+    const accountId = session.account.profileId;
+    if (request.method === 'GET') return send(response, 200, coach.history(accountId));
+    if (request.method === 'POST') return send(response, 200, await coach.reply(accountId, await readJson(request)));
+  }
   if (path === '/api/state' && request.method === 'GET') {
     return send(response, 200, {
       ...workoutData(), demo,
@@ -461,7 +485,7 @@ createServer(async (request, response) => {
     response.writeHead(200, { 'Content-Type': asset.type });
     response.end(request.method === 'GET' ? asset.contents : undefined);
   } catch (error) {
-    if (!(error instanceof RequestError)) console.error(error);
+    if (!(error instanceof RequestError || error instanceof CoachError)) console.error(error);
     send(response, error.status ?? 500, { error: error.status ? error.message : 'Ошибка сервера. Попробуй ещё раз.' });
   }
 }).listen(port, host, function () {

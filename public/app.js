@@ -11,6 +11,7 @@ const variantFormats = new Intl.PluralRules('ru-RU');
 const iconPaths = {
   lift: '<path d="M6 4h3v16H6zM15 4h3v16h-3zM9 12h6M2 8h4v8H2zM18 8h4v8h-4z"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h2m4 0h2"/>',
+  chat: '<path d="M21 11.5a7.5 7.5 0 0 1-7.5 7.5H5l-2 2v-9.5A7.5 7.5 0 0 1 10.5 4h3A7.5 7.5 0 0 1 21 11.5Z"/><path d="M8 11h8m-8 4h5"/>',
   history: '<path d="M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6m2-4v5l3 2"/>',
   notes: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6m-12 4h8m-8 4h8"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
@@ -40,6 +41,7 @@ let activeProgram;
 let activeDay;
 let page = 'workout';
 let detail;
+let coachSession;
 let requestInProgress = false;
 let refreshing = false;
 let noticeTimer;
@@ -82,6 +84,7 @@ function message(text) {
 
 function showGuest(showForm = false) {
   data = undefined;
+  coachSession = undefined;
   if (dialog.open) dialog.close();
   app.innerHTML = `<main class="login-grid"><section class="login-panel">
     ${brand()}
@@ -129,6 +132,7 @@ function render() {
     ${brand()}${nav()}
     <div class="top-profile"><label class="profile-control"><span class="avatar ${person.id === 'irishka' ? 'pink' : ''}">${person.initial}</span>
       <select aria-label="Профиль" id="profile">${data.profiles.map(entry => `<option value="${entry.id}" ${entry.id === person.id ? 'selected' : ''}>${entry.name}</option>`).join('')}</select>${icon('down')}</label>
+      <button class="button subtle coach-trigger" data-action="open-coach">${icon('chat')} Тренер</button>
       ${data.demo ? '' : `<button class="icon-button logout" data-action="logout" aria-label="Выйти" title="Выйти">${icon('logout')}</button>`}</div>
     </div></header><main class="shell" id="main">${body}</main>`;
 }
@@ -451,7 +455,96 @@ function openNote(note) {
   dialog.showModal();
 }
 
+async function openCoach() {
+  const coach = coachSession ??= { turns: [], draft: '' };
+  detail = { coach };
+  const loading = !coach.loading && !coach.sending;
+  if (loading) {
+    coach.loading = true;
+    coach.error = '';
+  }
+  showCoach(coach, true);
+  if (!loading) return;
+  try {
+    Object.assign(coach, await api('coach'));
+  } catch (error) {
+    if (error.status === 401 && coachSession === coach) return showGuest();
+    coach.error = 'Не удалось открыть переписку. Проверь подключение.';
+  } finally {
+    coach.loading = false;
+    showCoach(coach);
+  }
+}
+
+function showCoach(coach, open = false) {
+  if (detail?.coach !== coach || (!open && !dialog.open)) return;
+  renderDetail();
+  if (!dialog.open) dialog.showModal();
+  const log = dialog.querySelector('.coach-log');
+  if (log) log.scrollTop = log.scrollHeight;
+}
+
+function renderCoach(coach) {
+  const person = profile();
+  const profileName = id => data.profiles.find(entry => entry.id === id)?.name;
+  dialog.innerHTML = `${dialogHeader('Тренер', 'Фитнес-помощник')}
+    <div class="dialog-body coach-chat">
+      <div class="coach-log" role="log" aria-label="Переписка">
+        ${coach.loading ? '' : coach.turns.map(turn => `<div class="coach-turn">
+            <p class="coach-question"><span class="sr-only">Вопрос пользователя. </span>${e(turn.question)}${turn.profileId ? `<small>Приложены подходы · ${e(profileName(turn.profileId))}</small>` : ''}</p>
+            <p class="coach-answer"><span class="sr-only">Ответ тренера. </span>${e(turn.answer)}</p>
+          </div>`).join('')}
+        ${coach.enabled && !coach.turns.length ? '<p class="muted">Спроси о технике, программе или прогрессе.</p>' : ''}
+      </div>
+      ${coach.loading ? '<p class="muted" role="status">Загружаем переписку…</p>'
+        : coach.enabled ? `<form data-form="coach" class="stack">
+            <label for="coach-question">Вопрос тренеру</label>
+            <textarea id="coach-question" name="message" rows="3" maxlength="2000" required ${coach.sending ? 'disabled' : ''}>${e(coach.draft)}</textarea>
+            <label class="coach-attachment"><input type="checkbox" name="journal" ${coach.profileId === person.id ? 'checked' : ''} ${coach.sending ? 'disabled' : ''}>
+              Приложить последние подходы · ${e(person.name)}</label>
+            <p class="muted coach-provider">Сообщения отправляются в GigaChat.</p>
+            <button type="submit" class="button primary" ${coach.sending ? 'disabled' : ''}>${coach.sending ? 'Тренер отвечает…' : 'Отправить'}</button>
+          </form>` : ''}
+      ${coach.error ? `<p class="form-error" role="alert">${e(coach.error)}</p>
+        ${coach.enabled ? '' : '<button class="button secondary" data-action="open-coach">Повторить</button>'}`
+        : !coach.loading && !coach.enabled ? '<p class="muted">GigaChat пока не подключён.</p>' : ''}
+    </div>`;
+}
+
+async function submitCoach(form) {
+  const coach = detail.coach;
+  if (!coach.enabled || coach.sending || coach.loading) return;
+  const fields = new FormData(form);
+  const question = fields.get('message').trim();
+  coach.draft = question;
+  coach.profileId = fields.has('journal') ? profile().id : null;
+  coach.error = '';
+  if (!question) {
+    coach.error = 'Введите вопрос тренеру.';
+    showCoach(coach);
+    return;
+  }
+  const signature = JSON.stringify([question, coach.profileId]);
+  if (coach.pending?.signature !== signature) coach.pending = { signature, id: randomId() };
+  coach.sending = true;
+  showCoach(coach);
+  try {
+    const turn = await api('coach', 'POST', { id: coach.pending.id, message: question, profileId: coach.profileId });
+    if (!coach.turns.some(entry => entry.id === turn.id)) coach.turns.push(turn);
+    coach.draft = '';
+    coach.profileId = null;
+    coach.pending = undefined;
+  } catch (error) {
+    if (error.status === 401 && coachSession === coach) return showGuest();
+    coach.error = error.status ? error.message : 'Нет связи с TrainingApp. Повтори отправку.';
+  } finally {
+    coach.sending = false;
+    showCoach(coach);
+  }
+}
+
 function renderDetail() {
+  if (detail.coach) return renderCoach(detail.coach);
   if (detail.workoutEditor) return renderWorkoutEditor();
   if (detail.adding) return renderAddExercise();
   if (detail.note) {
@@ -547,6 +640,7 @@ document.addEventListener('submit', async event => {
   if (!form) return;
   event.preventDefault();
   if (requestInProgress) return;
+  if (form.dataset.form === 'coach') return submitCoach(form);
   requestInProgress = true;
   stateGeneration++;
   const submit = form.querySelector('button');
@@ -716,6 +810,7 @@ document.addEventListener('click', async event => {
     case 'program': remember(`program:${profile().id}`, value); selectDefaults(); render(); break;
     case 'day': activeDay = value; remember(`day:${program().id}`, value); render(); break;
     case 'add-exercise': openAddExercise(); break;
+    case 'open-coach': await openCoach(); break;
     case 'edit-workout': openWorkoutEditor(); break;
     case 'move-up':
     case 'move-down':
@@ -742,6 +837,7 @@ document.addEventListener('click', async event => {
 });
 
 document.addEventListener('input', event => {
+  if (event.target.id === 'coach-question') detail.coach.draft = event.target.value;
   if (event.target.id !== 'exercise-query' || requestInProgress) return;
   const catalog = programExercises(event.target.value);
   const select = dialog.querySelector('#exercise-choice');
@@ -756,6 +852,7 @@ document.addEventListener('toggle', event => {
 
 document.addEventListener('change', event => {
   if (requestInProgress) return;
+  if (event.target.name === 'journal' && detail?.coach) detail.coach.profileId = event.target.checked ? profile().id : null;
   if (event.target.id === 'edit-workout-group') {
     detail.workoutEditor.index = Number(event.target.value);
     renderDetail();
@@ -807,6 +904,7 @@ async function refresh() {
     if (accountChanged || changed) {
       data = next;
       if (accountChanged) {
+        coachSession = undefined;
         activeProfile = readPreference('profile') ?? data.account.profileId;
         selectDefaults();
       }
