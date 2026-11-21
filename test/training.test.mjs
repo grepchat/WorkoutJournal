@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { exercises, profiles } from '../seed.mjs';
 
@@ -28,12 +30,15 @@ test('импорт сохраняет оригиналы, варианты и д
   assert.deepEqual(profiles[0].programs[1].days[0].items[4].links, ['me-split-153']);
 });
 
-const access = 'test-only-passphrase';
+const me = { login: 'owner', password: 'owner-test-only-password' };
+const irishka = { login: 'irishka', password: 'irishka-test-only-password' };
 
 async function serve(db) {
   const child = spawn(process.execPath, ['server.mjs'], {
     env: { ...process.env, TRAINING_HOST: '127.0.0.1', TRAINING_PORT: '0', TRAINING_DEMO: '0',
-      TRAINING_PASS: access, TRAINING_DB: db, TRAINING_HTTPS: '0', TRAINING_ORIGIN: '' },
+      TRAINING_ME_LOGIN: me.login, TRAINING_ME_PASSWORD: me.password,
+      TRAINING_IRISHKA_LOGIN: irishka.login, TRAINING_IRISHKA_PASSWORD: irishka.password,
+      TRAINING_DB: db, TRAINING_HTTPS: '0', TRAINING_ORIGIN: '' },
     stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true
   });
   const done = once(child, 'exit');
@@ -50,54 +55,84 @@ async function serve(db) {
   }
 }
 
-function client(origin) {
-  let cookie = '';
+function client(origin, initialCookie = '') {
+  let cookie = initialCookie;
   return async (path, method = 'GET', data, from = origin) => {
     const response = await fetch(`${origin}/api/${path}`, {
       method, headers: { origin: from, cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(data)
     });
     if (response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0];
-    return { status: response.status, body: await response.json() };
+    return { status: response.status, body: await response.json(), cookie };
   };
 }
 
-test('оба входа видят изменения, повтор запроса безопасен, перезапуск сохраняет журнал', { timeout: 15000 }, async () => {
+test('два аккаунта ведут оба профиля и открывают журнал предыдущей версии', { timeout: 15000 }, async () => {
   const folder = await mkdtemp(join(tmpdir(), 'training-test-'));
   const db = join(folder, 'test.sqlite');
   let server;
   try {
+    const previousSet = { id: 'b'.repeat(32), variantId: 'me-split-9-1', weight: 115, reps: 10 };
+    const oldToken = 'c'.repeat(64);
+    const oldDb = new DatabaseSync(db);
+    try {
+      oldDb.exec(`
+        CREATE TABLE sets (id TEXT PRIMARY KEY, variant_id TEXT NOT NULL, weight REAL NOT NULL,
+                           reps INTEGER NOT NULL, recorded_at TEXT NOT NULL);
+        CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+      `);
+      oldDb.prepare('INSERT INTO sets VALUES (?, ?, ?, ?, ?)').run(
+        previousSet.id, previousSet.variantId, previousSet.weight, previousSet.reps, '2026-01-01T00:00:00.000Z'
+      );
+      oldDb.prepare('INSERT INTO sessions VALUES (?, ?)').run(
+        createHmac('sha256', 'test-only-old-passphrase').update(oldToken).digest('hex'), Date.now() + 86_400_000
+      );
+    } finally {
+      oldDb.close();
+    }
     server = await serve(db);
     const first = client(server.origin);
     const second = client(server.origin);
-    assert.equal((await first('state')).status, 401);
-    assert.equal((await first('login', 'POST', { password: access }, 'https://example.invalid')).status, 403);
-    for (const session of [first, second]) assert.equal((await session('login', 'POST', { password: access })).status, 200);
-
     const lift = 'irishka-full-13-1';
     const entry = { id: 'a'.repeat(32), variantId: lift, weight: 37.5, reps: 12 };
+    assert.equal((await first('state')).status, 401);
+    assert.equal((await first('sets', 'POST', entry)).status, 401);
+    assert.equal((await client(server.origin, `training_session=${oldToken}`)('state')).status, 401);
+    assert.equal((await first('login', 'POST', me, 'https://example.invalid')).status, 403);
+    assert.equal((await first('login', 'POST', { password: 'test-only-old-passphrase' })).status, 401);
+    assert.equal((await first('login', 'POST', { ...me, password: irishka.password })).status, 401);
+    const firstLogin = await first('login', 'POST', me);
+    assert.equal(firstLogin.status, 200);
+    assert.equal((await second('login', 'POST', irishka)).status, 200);
+    assert.equal((await first('state')).body.account.profileId, 'me');
+    assert.equal((await second('state')).body.account.profileId, 'irishka');
+
     assert.equal((await first('sets', 'POST', entry)).status, 200);
     assert.equal((await first('sets', 'POST', entry)).status, 200);
     assert.equal((await first('sets', 'POST', { ...entry, weight: 38 })).status, 409);
     const before = (await second('state')).body;
-    assert.equal(before.sets.length, 1);
+    assert.equal(before.sets.length, 2);
     assert.equal(before.sets[0].variant_id, lift);
+    assert.equal(before.sets[1].id, previousSet.id);
     assert.equal(before.variants.length, 0);
 
-    assert.equal((await second(`sets/${entry.id}/working`, 'PUT', { revision: 0 })).body.working, 37.5);
+    assert.equal((await first(`sets/${entry.id}/working`, 'PUT', { revision: 0 })).body.working, 37.5);
+    assert.equal((await second(`sets/${previousSet.id}/working`, 'PUT', { revision: 0 })).body.working, 115);
     assert.equal((await first(`variants/${lift}`, 'PUT', { revision: 0, target: 40 })).status, 409);
     assert.equal((await first(`variants/${lift}`, 'PUT', { revision: 1, target: 40 })).body.target, 40);
     assert.equal((await first('notes/irishka-general', 'PUT', { body: 'Новая заметка', revision: 0 })).status, 200);
     assert.equal((await second('notes/irishka-general', 'PUT', { body: 'Старая версия', revision: 0 })).status, 409);
     assert.equal((await second('logout', 'POST')).status, 200);
     assert.equal((await second('state')).status, 401);
+    assert.equal((await first('state')).status, 200);
 
     await server.stop();
     server = await serve(db);
-    const reopened = client(server.origin);
-    assert.equal((await reopened('login', 'POST', { password: access })).status, 200);
-    const after = (await reopened('state')).body;
+    const reopened = await client(server.origin, firstLogin.cookie)('state');
+    assert.equal(reopened.status, 200);
+    const after = reopened.body;
     assert.equal(after.sets[0].weight, 37.5);
-    assert.deepEqual(after.variants[0], { id: lift, working: 37.5, target: 40, revision: 2 });
+    assert.deepEqual(after.variants.find(row => row.id === lift), { id: lift, working: 37.5, target: 40, revision: 2 });
+    assert.equal(after.variants.find(row => row.id === previousSet.variantId).working, 115);
     assert.equal(after.notes[0].body, 'Новая заметка');
   } finally {
     if (server) await server.stop();

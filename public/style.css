@@ -179,7 +179,8 @@ body:has(dialog[open]) { overflow: hidden; }
 .login-copy { margin: 30px 0 22px; }
 .login-copy h1 { font-size: clamp(1.9rem, 5vw, 2.9rem); margin: 12px 0; }
 .login-copy p { color: var(--muted); line-height: 1.5; }
-.login-panel details .stack { margin-top: 12px; }
+.login-panel .button.primary { width: 100%; }
+.login-panel input + label { margin-top: 5px; }
 .notice { position: fixed; z-index: 5; left: 50%; bottom: 20px; transform: translateX(-50%); width: max-content; max-width: 90vw; padding: 10px 14px; border-radius: 9px; background: #31392b; border: 1px solid #646f56; }
 .notice:empty { display: none; }
 

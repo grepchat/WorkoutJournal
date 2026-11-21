@@ -25,11 +25,12 @@ const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&
 const e = value => String(value ?? '').replace(/[&<>"']/g, char => escapes[char]);
 const number = value => value === null || value === undefined ? '—' : numbers.format(value);
 const weight = value => value === null || value === undefined ? '—' : `${number(value)} кг`;
-const readPreference = key => localStorage.getItem(`training:${key}`);
-const remember = (key, value) => localStorage.setItem(`training:${key}`, value);
+const preferenceKey = key => data.demo ? `training:${key}` : `training:${data.account.profileId}:${key}`;
+const readPreference = key => localStorage.getItem(preferenceKey(key));
+const remember = (key, value) => localStorage.setItem(preferenceKey(key), value);
 
 let data;
-let activeProfile = readPreference('profile') ?? 'me';
+let activeProfile;
 let activeProgram;
 let activeDay;
 let page = 'workout';
@@ -38,7 +39,6 @@ let requestInProgress = false;
 let refreshing = false;
 let noticeTimer;
 let stateGeneration = 0;
-let accessKey;
 
 const profile = () => data.profiles.find(person => person.id === activeProfile) ?? data.profiles[0];
 const program = () => profile().programs.find(plan => plan.id === activeProgram) ?? profile().programs[0];
@@ -75,46 +75,32 @@ function message(text) {
   if (text) noticeTimer = setTimeout(() => { notice.textContent = ''; }, 4200);
 }
 
-function showLogin(warning = '') {
+function showGuest(showForm = false) {
   data = undefined;
   if (dialog.open) dialog.close();
   app.innerHTML = `<main class="login-grid"><section class="login-panel">
     ${brand()}
     <div class="login-copy"><span class="icon-box">${icon('lock')}</span><h1>Журнал тренировок</h1>
-    <p>Открой ссылку доступа к TrainingApp, чтобы увидеть оба профиля.</p></div>
-    ${warning ? `<p class="form-error" role="status">${e(warning)}</p>` : ''}
-    <details><summary>Ввести ключ вручную</summary>
-    <form data-form="login" class="stack">
-      <label for="pass">Ключ доступа</label><input type="password" name="password" id="pass" required autocomplete="current-password">
+    <p>${showForm ? 'Введи логин и пароль своего аккаунта.' : 'Личный журнал тренировок для двоих. Войди в аккаунт, чтобы открыть программу и записывать подходы.'}</p></div>
+    ${showForm ? `<form data-form="login" class="stack">
+      <label for="login">Логин</label><input type="text" name="login" id="login" required autocomplete="username" autocapitalize="none" spellcheck="false">
+      <label for="pass">Пароль</label><input type="password" name="password" id="pass" required autocomplete="current-password">
       <button class="button primary">Войти</button><p class="form-error" aria-live="polite"></p>
-    </form></details>
+    </form><button class="text-button" data-action="guest">На главную</button>` : '<button class="button primary" data-action="sign-in">Войти</button>'}
   </section></main>`;
 }
 
-async function start() {
+async function start(useOwnProfile = false) {
   try {
-    if (accessKey) {
-      await api('login', 'POST', { password: accessKey });
-      accessKey = undefined;
-    }
     data = await api('state');
+    activeProfile = useOwnProfile ? data.account.profileId : readPreference('profile') ?? data.account.profileId;
+    if (useOwnProfile) remember('profile', activeProfile);
     selectDefaults();
     render();
   } catch (error) {
-    if (error.status === 401) {
-      const warning = accessKey ? 'Ссылка доступа не подошла. Открой актуальную ссылку.' : '';
-      accessKey = undefined;
-      return showLogin(warning);
-    }
+    if (error.status === 401) return showGuest();
     app.innerHTML = `<main class="loading"><p>Не удалось подключиться к TrainingApp.</p><button class="button secondary" data-action="retry">Повторить</button></main>`;
   }
-}
-
-function readAccessLink() {
-  if (!window.location.hash.startsWith('#access=')) return false;
-  accessKey = new URLSearchParams(window.location.hash.slice(1)).get('access');
-  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
-  return true;
 }
 
 function brand() {
@@ -375,7 +361,8 @@ document.addEventListener('submit', async event => {
     switch (form.dataset.form) {
       case 'login':
         await api('login', 'POST', fields);
-        await start();
+        page = 'workout';
+        await start(true);
         break;
       case 'set': {
         const weight = decimal(fields.weight);
@@ -419,7 +406,7 @@ document.addEventListener('submit', async event => {
     }
   } catch (error) {
     formError(form, error);
-    if (error.status === 401 && form.dataset.form !== 'login') showLogin();
+    if (error.status === 401 && form.dataset.form !== 'login') showGuest();
     if (error.status === 409) await recoverConflict(form);
   } finally {
     requestInProgress = false;
@@ -471,7 +458,7 @@ async function makeWorking(button) {
     renderDetail();
     feedback(`Рабочий вес обновлён · ${weight(result.working)}.`);
   } catch (error) {
-    if (error.status === 401) return showLogin();
+    if (error.status === 401) return showGuest();
     if (error.status === 409) {
       try {
         data = await api('state');
@@ -493,6 +480,8 @@ document.addEventListener('click', async event => {
   const { action, value } = button.dataset;
   switch (action) {
     case 'retry': await start(); break;
+    case 'guest': showGuest(); break;
+    case 'sign-in': showGuest(true); document.querySelector('#login').focus(); break;
     case 'page': page = value; render(); window.scrollTo(0, 0); break;
     case 'program': remember(`program:${profile().id}`, value); selectDefaults(); render(); break;
     case 'day': activeDay = value; remember(`day:${program().id}`, value); render(); break;
@@ -504,7 +493,7 @@ document.addEventListener('click', async event => {
     case 'working': await makeWorking(button); break;
     case 'close': dialog.close(); break;
     case 'logout':
-      try { await api('logout', 'POST'); showLogin(); }
+      try { await api('logout', 'POST'); showGuest(); }
       catch { message('Не удалось выйти. Проверь подключение.'); }
       break;
   }
@@ -543,13 +532,18 @@ async function refresh() {
   try {
     const next = await api('state');
     if (generation !== stateGeneration || dialog.open || !data) return;
-    const changed = ['sets', 'variants', 'notes'].some(key => JSON.stringify(next[key]) !== JSON.stringify(data[key]));
-    if (changed) {
+    const accountChanged = next.account.profileId !== data.account.profileId;
+    const journalChanged = ['sets', 'variants', 'notes'].some(key => JSON.stringify(next[key]) !== JSON.stringify(data[key]));
+    if (accountChanged || journalChanged) {
       data = next;
+      if (accountChanged) {
+        activeProfile = readPreference('profile') ?? data.account.profileId;
+        selectDefaults();
+      }
       render();
     }
   } catch (error) {
-    if (error.status === 401 && generation === stateGeneration) showLogin();
+    if (error.status === 401 && generation === stateGeneration) showGuest();
   } finally {
     refreshing = false;
   }
@@ -557,7 +551,5 @@ async function refresh() {
 
 document.addEventListener('visibilitychange', refresh);
 window.addEventListener('online', refresh);
-window.addEventListener('hashchange', () => { if (readAccessLink()) start(); });
 setInterval(refresh, 12_000);
-readAccessLink();
 start();

@@ -8,14 +8,31 @@ import { exercises, profiles } from './seed.mjs';
 const host = process.env.TRAINING_HOST ?? '127.0.0.1';
 const port = Number(process.env.TRAINING_PORT ?? 3000);
 const demo = process.env.TRAINING_DEMO === '1';
-const password = process.env.TRAINING_PASS ?? '';
 const httpsOnly = process.env.TRAINING_HTTPS === '1';
 const publicOrigin = process.env.TRAINING_ORIGIN || undefined;
 
 if (demo && host !== '127.0.0.1') throw new Error('Демо доступно только на 127.0.0.1.');
-if (!demo && password.length < 12) throw new Error('Укажи TRAINING_PASS длиной от 12 символов.');
 if (httpsOnly && (!publicOrigin || new URL(publicOrigin).origin !== publicOrigin || !publicOrigin.startsWith('https://'))) {
   throw new Error('Укажи TRAINING_ORIGIN в формате https://example.com без завершающего слеша.');
+}
+
+const normalizeLogin = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
+const credential = (login, password) => createHash('sha256').update(JSON.stringify([login, password])).digest();
+const demoAccount = { profileId: 'me' };
+const accounts = demo ? [] : configureAccounts();
+
+function configureAccounts() {
+  const logins = [process.env.TRAINING_ME_LOGIN ?? 'me', process.env.TRAINING_IRISHKA_LOGIN ?? 'irishka'].map(normalizeLogin);
+  const passwords = [process.env.TRAINING_ME_PASSWORD, process.env.TRAINING_IRISHKA_PASSWORD];
+  if (logins.some(login => !/^[a-z0-9][a-z0-9._-]{1,47}$/.test(login)) || logins[0] === logins[1]) {
+    throw new Error('Укажи два разных логина. Допустимы 2–48 латинских букв, цифр, точек, дефисов и знаков подчёркивания.');
+  }
+  if (passwords.some(password => !password || password.length < 12) || passwords[0] === passwords[1]) {
+    throw new Error('Укажи два разных пароля от 12 символов в TRAINING_ME_PASSWORD и TRAINING_IRISHKA_PASSWORD.');
+  }
+  return ['me', 'irishka'].map((profileId, index) => ({
+    profileId, login: logins[index], credential: credential(logins[index], passwords[index])
+  }));
 }
 
 const dbPath = demo ? ':memory:' : resolve(process.env.TRAINING_DB ?? 'data/training.sqlite');
@@ -58,10 +75,8 @@ const files = new Map([
 
 const sessionLength = 30 * 24 * 60 * 60;
 const loginAttempts = new Map();
-const digest = value => createHash('sha256').update(value).digest();
-const passwordDigest = digest(password);
-const hashToken = token => createHmac('sha256', password).update(token).digest('hex');
-const sessionToken = request => request.headers.cookie?.match(/(?:^|;\s*)training_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+const unknownCredential = randomBytes(32);
+const hashToken = (account, token) => createHmac('sha256', account.credential).update(`${account.profileId}.${token}`).digest('hex');
 const sessionCookie = (value, age) => `training_session=${value}; Max-Age=${age}; Path=/; HttpOnly; SameSite=Strict${httpsOnly ? '; Secure' : ''}`;
 
 class RequestError extends Error {
@@ -108,24 +123,32 @@ async function login(request, response) {
   }
   const record = loginAttempts.get(ip) ?? { count: 0, until: now + 60_000 };
   if (record.count >= 8) throw new RequestError(429, 'Слишком много попыток. Попробуй через минуту.');
-  const candidate = typeof body.password === 'string' ? body.password : '';
-  if (!timingSafeEqual(digest(candidate), passwordDigest)) {
+  const login = normalizeLogin(body.login);
+  const password = typeof body.password === 'string' ? body.password : '';
+  const account = accounts.find(entry => entry.login === login);
+  const valid = timingSafeEqual(credential(login, password), account?.credential ?? unknownCredential);
+  if (!valid || !account) {
     record.count++;
     loginAttempts.set(ip, record);
-    throw new RequestError(401, 'Неверная фраза доступа.');
+    throw new RequestError(401, 'Неверный логин или пароль.');
   }
   loginAttempts.delete(ip);
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
   const token = randomBytes(32).toString('hex');
-  db.prepare('INSERT INTO sessions VALUES (?, ?)').run(hashToken(token), now + sessionLength * 1_000);
-  send(response, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, sessionLength) });
+  db.prepare('INSERT INTO sessions VALUES (?, ?)').run(hashToken(account, token), now + sessionLength * 1_000);
+  send(response, 200, { ok: true }, { 'Set-Cookie': sessionCookie(`${account.profileId}.${token}`, sessionLength) });
 }
 
-function isSignedIn(request) {
-  if (demo) return true;
-  const token = sessionToken(request);
-  return Boolean(token && db.prepare('SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?')
-    .get(hashToken(token), Date.now()));
+function signedInSession(request) {
+  if (demo) return { account: demoAccount };
+  const match = request.headers.cookie?.match(/(?:^|;\s*)training_session=([a-z]+)\.([a-f0-9]{64})(?:;|$)/);
+  if (!match) return null;
+  const [, profileId, token] = match;
+  const account = accounts.find(entry => entry.profileId === profileId);
+  if (!account) return null;
+  const tokenHash = hashToken(account, token);
+  const session = db.prepare('SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?').get(tokenHash, Date.now());
+  return session ? { account, tokenHash } : null;
 }
 
 function validWeight(weight) {
@@ -157,15 +180,16 @@ async function api(request, response, path) {
     if (request.headers.origin !== origin) throw new RequestError(403, 'Запрос должен быть отправлен из TrainingApp.');
   }
   if (path === '/api/login' && request.method === 'POST') return login(request, response);
-  if (!isSignedIn(request)) throw new RequestError(401, 'Войди, чтобы открыть тренировки.');
+  const session = signedInSession(request);
+  if (!session) throw new RequestError(401, 'Войди, чтобы открыть тренировки.');
   if (path === '/api/logout' && request.method === 'POST') {
-    const token = sessionToken(request);
-    if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
+    if (session.tokenHash) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(session.tokenHash);
     return send(response, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
   }
   if (path === '/api/state' && request.method === 'GET') {
     return send(response, 200, {
       profiles, exercises, demo,
+      account: { profileId: session.account.profileId },
       sets: db.prepare('SELECT * FROM sets ORDER BY recorded_at DESC, rowid DESC').all(),
       variants: db.prepare('SELECT * FROM variant_state').all(),
       notes: db.prepare('SELECT * FROM note_state').all()
