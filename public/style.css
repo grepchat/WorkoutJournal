@@ -62,6 +62,7 @@ select {
   background: linear-gradient(90deg, #121710 0%, #121710e8 22%, #12171073 55%, #1217101c 100%), url('/gym.jpg') 68% 59% / cover;
 }
 .hero-content { max-width: 600px; }
+.hero.hero-single { min-height: clamp(140px, 18vw, 220px); }
 .eyebrow { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-weight: 720; letter-spacing: .055em; text-transform: uppercase; font-size: .82rem; color: var(--accent); }
 .eyebrow span { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .hero h1, .page-heading h1, .login-copy h1 { font-size: clamp(2.05rem, 4.7vw, 4.15rem); line-height: 1.04; font-weight: 780; letter-spacing: -.062em; text-wrap: balance; }
@@ -90,6 +91,15 @@ select {
 .add-exercise { font-size: .875rem; }
 .add-exercise svg { width: 17px; height: 17px; }
 .exercise-list { display: grid; gap: 7px; }
+.single-workout .exercise-head { margin-top: 18px; }
+.workout-groups { display: grid; gap: 8px; }
+.workout-groups > details { border: 1px solid var(--line); border-radius: 11px; background: #1a1d1c; }
+.workout-groups summary { display: flex; align-items: center; justify-content: space-between; min-height: 46px; padding: 9px 12px; }
+.workout-groups summary::-webkit-details-marker { display: none; }
+.workout-groups summary svg { color: var(--muted); width: 17px; }
+.workout-groups details[open] > summary svg { transform: rotate(180deg); }
+.workout-groups .exercise-list { padding: 0 8px 8px; }
+.workout-groups > .muscle-group { margin-top: 5px; }
 .muscle-group { padding: 10px 1px 2px; font-size: .95rem; color: var(--muted); }
 .muscle-group::first-letter { text-transform: uppercase; }
 .exercise {

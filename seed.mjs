@@ -75,7 +75,7 @@ const split = splitDays.map(([index, title, rows]) => {
   return makeDay('split', index, title, items);
 });
 
-// Full body keeps the original note text. Explicit links share history with the same lift in the split.
+// Keep the former Full body cards available to records made from the individual days.
 const equivalents = {
   288: [9], 289: [70], 290: [49], 291: [113], 292: [153], 293: [219, 222],
   296: [31], 297: [76], 298: [58], 299: [107, 118], 300: [135, 139], 301: [175, 178], 302: [215, 236],
@@ -87,7 +87,7 @@ const fullExerciseTitles = {
   292: exercises['me-split-153'].title
 };
 const itemTitle = raw => raw.trim().replace(/^\d+\.\s*/, '');
-const full = [[0, 288, 293], [2, 296, 302], [4, 305, 311]].map(([index, from, to]) => {
+export const formerFullBodyDays = [[0, 288, 293], [2, 296, 302], [4, 305, 311]].map(([index, from, to]) => {
   const items = [];
   for (let line = from; line <= to; line++) {
     const text = source(0, line);
@@ -97,6 +97,26 @@ const full = [[0, 288, 293], [2, 296, 302], [4, 305, 311]].map(([index, from, to
   }
   return makeDay('full-me', index, 'Full body', items);
 });
+
+const optionalGroups = ['Пресс', 'Икры', 'Трапеция', 'Предплечья', 'Шея'];
+const fullBodyGroups = ['Грудь', 'Спина', 'Трицепс', 'Бицепс', 'Ноги', 'Плечи', ...optionalGroups];
+const exercisesByGroup = new Map(fullBodyGroups.map(group => [group, []]));
+const separateGroups = { 'me-split-98': 'Трапеция', 'me-split-182': 'Икры' };
+for (const day of split) {
+  let group;
+  for (const item of day.items) {
+    group = item.group ?? group;
+    // The original just says «гравитрон», which can be used for pull-ups or dips.
+    if (item.id === 'me-split-211') continue;
+    exercisesByGroup.get(separateGroups[item.id] ?? group)?.push(item);
+  }
+}
+export const fullBodyWorkout = {
+  id: 'full-me-main', name: 'Full body', title: 'Full body', groups: fullBodyGroups, optionalGroups,
+  items: [...exercisesByGroup].flatMap(([group, items]) => items.map((item, index) => ({
+    ...item, group: index === 0 ? group : undefined
+  })))
+};
 
 const irishkaOptions = {
   13: ['Ягодичный мост'],
@@ -123,7 +143,7 @@ export const profiles = [
     id: 'me', name: 'Мой профиль', initial: 'Я', defaultReps: 10,
     programs: [
       { id: 'split', name: 'Сплит', text: '', days: split },
-      { id: 'full-me', name: 'Full body', text: source(0, 279, 285), days: full }
+      { id: 'full-me', name: 'Full body', singleWorkout: true, days: [fullBodyWorkout] }
     ],
     notes: [
       { id: 'general', title: 'Общее', text: source(0, 315, 338) },

@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { exercises, profiles } from './seed.mjs';
+import { exercises, formerFullBodyDays, fullBodyWorkout, profiles } from './seed.mjs';
 
 const host = process.env.TRAINING_HOST?.trim() || '127.0.0.1';
 const port = Number(process.env.TRAINING_PORT ?? 3000);
@@ -78,7 +78,12 @@ db.exec(`
 const workoutDays = new Map(profiles.flatMap(profile => profile.programs.flatMap(program =>
   program.days.map(day => [day.id, { day, profileId: profile.id }])
 )));
-const programItems = new Map([...workoutDays.values()].flatMap(({ day }) => day.items.map(item => [item.id, item])));
+const formerFullBodyIds = new Set(formerFullBodyDays.map(day => day.id));
+const formerFullBodyItems = formerFullBodyDays.flatMap(day => day.items);
+const programItems = new Map([
+  ...formerFullBodyItems,
+  ...[...workoutDays.values()].flatMap(({ day }) => day.items)
+].map(item => [item.id, item]));
 const allVariants = new Map(Object.values(exercises).flatMap(exercise =>
   exercise.variants.map(variant => [variant.id, { ...variant, loggable: exercise.loggable !== false }])
 ));
@@ -181,6 +186,34 @@ function validWeight(weight) {
 
 const customExercise = id => db.prepare('SELECT * FROM custom_exercises WHERE id = ?').get(id);
 
+function placedExercise(id) {
+  const source = programItems.get(id);
+  const item = { id, links: source?.links ?? [], loggable: source?.loggable ?? true };
+  if (source?.linkOnly) item.linkOnly = true;
+  return item;
+}
+
+function formerFullBodyExercises(items, additions) {
+  const activity = db.prepare(`
+    SELECT id FROM note_state WHERE id LIKE 'me-full-%'
+    UNION SELECT substr(id, 1, length(id) - 2) FROM variant_state WHERE id LIKE 'me-full-%-1'
+    UNION SELECT substr(variant_id, 1, length(variant_id) - 2) FROM sets WHERE variant_id LIKE 'me-full-%-1'
+  `).all();
+  const activeIds = new Set(activity.map(row => row.id));
+  const ids = new Set([
+    ...formerFullBodyItems.filter(item => activeIds.has(item.id)).map(item => item.id),
+    ...additions.filter(row => formerFullBodyIds.has(row.day_id)).map(row => row.exercise_id)
+  ]);
+  for (const item of items) ids.delete(item.id);
+  return [...ids].map((id, index) => {
+    const item = placedExercise(id);
+    // On a retained card, open its original record and its own sets.
+    if (id.startsWith('me-full-')) item.links = [];
+    if (index === 0) item.group = 'Из прежних дней';
+    return item;
+  });
+}
+
 function workoutData() {
   const catalog = { ...exercises };
   for (const { id, title, technique, target } of db.prepare('SELECT * FROM custom_exercises').all()) {
@@ -191,13 +224,10 @@ function workoutData() {
     ...program, days: program.days.map(day => {
       const groups = new Map();
       for (const row of additions.filter(entry => entry.day_id === day.id)) {
-        const source = programItems.get(row.exercise_id);
-        const item = { id: row.exercise_id, links: source?.links ?? [], loggable: source?.loggable ?? true };
-        if (source?.linkOnly) item.linkOnly = true;
         if (!groups.has(row.muscle_group)) groups.set(row.muscle_group, []);
-        groups.get(row.muscle_group).push(item);
+        groups.get(row.muscle_group).push(placedExercise(row.exercise_id));
       }
-      if (!groups.size) return day;
+      if (!groups.size && day.id !== fullBodyWorkout.id) return day;
       let group = null;
       const items = [];
       for (const item of day.items) {
@@ -208,6 +238,7 @@ function workoutData() {
         items.push(item);
       }
       items.push(...(groups.get(group) ?? []));
+      if (day.id === fullBodyWorkout.id) items.push(...formerFullBodyExercises(items, additions));
       return { ...day, items };
     })
   })) }));
@@ -220,7 +251,7 @@ function addExercise(dayId, body) {
   const { day, profileId } = workout;
   const { id, group = null, technique = '', target = null } = body;
   if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) throw new RequestError(400, 'Не удалось сохранить упражнение.');
-  const groups = day.items.flatMap(item => item.group ? [item.group] : []);
+  const groups = day.groups ?? day.items.flatMap(item => item.group ? [item.group] : []);
   if (groups.length ? !groups.includes(group) : group !== null) throw new RequestError(400, 'Выбери группу упражнений для этого дня.');
 
   const creating = body.exerciseId === undefined;

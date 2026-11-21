@@ -17,7 +17,7 @@ test('импорт сохраняет оригиналы, варианты и д
     assert.equal(profiles[index].source, original);
   }
   assert.deepEqual(profiles.map(person => person.programs.map(plan => plan.days.map(day => day.items.length))), [
-    [[13, 20, 32, 2], [6, 7, 7]], [[6, 6, 6]]
+    [[13, 20, 32, 2], [64]], [[6, 6, 6]]
   ]);
   assert.deepEqual(exercises['me-split-9'].variants.map(({ working, target }) => [working, target]), [
     [110, 115], [95, 100], [90, 95], [75, 80]
@@ -28,7 +28,13 @@ test('импорт сохраняет оригиналы, варианты и д
   assert.match(exercises['me-split-178'].text, /100 кг \+ статика \+ гантеля/);
   assert.equal(exercises['me-split-261'].loggable, false);
   assert.match(exercises['me-split-261'].text, /1,5м мин \+ 2 мин/);
-  assert.deepEqual(profiles[0].programs[1].days[0].items[4].links, ['me-split-153']);
+  const fullBody = profiles[0].programs[1];
+  assert.equal(fullBody.singleWorkout, true);
+  assert.ok(!profiles[1].programs[0].singleWorkout);
+  assert.deepEqual(fullBody.days[0].items.filter(item => item.group).map(item => item.group), [
+    'Грудь', 'Спина', 'Трицепс', 'Бицепс', 'Ноги', 'Плечи', 'Пресс', 'Икры', 'Трапеция', 'Предплечья', 'Шея'
+  ]);
+  assert.equal(fullBody.days[0].items.filter(item => item.id === 'me-split-153').length, 1);
   assert.deepEqual(profiles[0].programs[0].days.map(day => day.items
     .filter(item => item.group).map(item => [item.id, item.group])), [
     [['me-split-9', 'Грудь'], ['me-split-46', 'Трицепс']],
@@ -98,6 +104,8 @@ test('два аккаунта ведут оба профиля и открыва
   let server;
   try {
     const previousSet = { id: 'b'.repeat(32), variantId: 'me-split-9-1', weight: 115, reps: 10 };
+    const formerFullSet = { id: '2'.repeat(32), variantId: 'me-full-291-1', weight: 16, reps: 10 };
+    const formerCustomId = `me-custom-${'0'.repeat(32)}`;
     const oldToken = 'c'.repeat(64);
     const oldDb = new DatabaseSync(db);
     try {
@@ -105,6 +113,10 @@ test('два аккаунта ведут оба профиля и открыва
         CREATE TABLE sets (id TEXT PRIMARY KEY, variant_id TEXT NOT NULL, weight REAL NOT NULL,
                            reps INTEGER NOT NULL, recorded_at TEXT NOT NULL);
         CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+        CREATE TABLE note_state (id TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL);
+        CREATE TABLE custom_exercises (id TEXT PRIMARY KEY, title TEXT NOT NULL, technique TEXT NOT NULL, target REAL);
+        CREATE TABLE day_exercises (id TEXT PRIMARY KEY, day_id TEXT NOT NULL, exercise_id TEXT NOT NULL,
+                                    muscle_group TEXT, UNIQUE (day_id, exercise_id));
       `);
       oldDb.prepare('INSERT INTO sets VALUES (?, ?, ?, ?, ?)').run(
         previousSet.id, previousSet.variantId, previousSet.weight, previousSet.reps, '2026-01-01T00:00:00.000Z'
@@ -112,6 +124,13 @@ test('два аккаунта ведут оба профиля и открыва
       oldDb.prepare('INSERT INTO sessions VALUES (?, ?)').run(
         createHmac('sha256', 'test-only-old-passphrase').update(oldToken).digest('hex'), Date.now() + 86_400_000
       );
+      oldDb.prepare('INSERT INTO sets VALUES (?, ?, ?, ?, ?)').run(
+        formerFullSet.id, formerFullSet.variantId, formerFullSet.weight, formerFullSet.reps, '2026-01-02T00:00:00.000Z'
+      );
+      oldDb.prepare('INSERT INTO note_state VALUES (?, ?, ?)').run('me-full-311', 'Подсказка из прежнего дня', 1);
+      oldDb.prepare('INSERT INTO custom_exercises VALUES (?, ?, ?, ?)').run(formerCustomId, 'Добавлено раньше', 'Старая техника', 30);
+      oldDb.prepare('INSERT INTO day_exercises VALUES (?, ?, ?, ?)').run('0'.repeat(32), 'full-me-4', formerCustomId, null);
+      oldDb.prepare('INSERT INTO day_exercises VALUES (?, ?, ?, ?)').run('3'.repeat(32), 'full-me-2', 'me-split-9', null);
     } finally {
       oldDb.close();
     }
@@ -136,9 +155,9 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal((await first('sets', 'POST', entry)).status, 200);
     assert.equal((await first('sets', 'POST', { ...entry, weight: 38 })).status, 409);
     const before = (await second('state')).body;
-    assert.equal(before.sets.length, 2);
+    assert.equal(before.sets.length, 3);
     assert.equal(before.sets[0].variant_id, lift);
-    assert.equal(before.sets[1].id, previousSet.id);
+    assert.ok(before.sets.some(set => set.id === previousSet.id));
     assert.equal(before.variants.length, 0);
 
     assert.equal((await first(`sets/${entry.id}/working`, 'PUT', { revision: 0 })).body.working, 37.5);
@@ -148,21 +167,21 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal((await first('notes/irishka-general', 'PUT', { body: 'Новая заметка', revision: 0 })).status, 200);
     assert.equal((await second('notes/irishka-general', 'PUT', { body: 'Старая версия', revision: 0 })).status, 409);
 
-    const existing = { id: 'd'.repeat(32), exerciseId: 'me-split-9' };
-    assert.equal((await first('days/full-me-2/exercises', 'POST', existing)).status, 200);
-    assert.equal((await second('days/full-me-2/exercises', 'POST', existing)).status, 200);
-    assert.equal((await second('days/full-me-2/exercises', 'POST', { ...existing, id: 'e'.repeat(32) })).status, 409);
-    assert.equal((await second('days/full-irishka-0/exercises', 'POST', existing)).status, 404);
+    const existing = { id: 'd'.repeat(32), exerciseId: 'irishka-full-13' };
+    assert.equal((await first('days/full-irishka-2/exercises', 'POST', existing)).status, 200);
+    assert.equal((await second('days/full-irishka-2/exercises', 'POST', existing)).status, 200);
+    assert.equal((await second('days/full-irishka-2/exercises', 'POST', { ...existing, id: 'e'.repeat(32) })).status, 409);
+    assert.equal((await second('days/full-me-main/exercises', 'POST', { ...existing, group: 'Ноги' })).status, 404);
 
     const newExercise = { id: 'f'.repeat(32), group: 'Грудь', title: 'Новый жим', technique: 'Контролировать опускание', target: 50 };
-    assert.equal((await second('days/split-0/exercises', 'POST', { ...newExercise, group: 'Ноги' })).status, 400);
-    const created = await second('days/split-0/exercises', 'POST', newExercise);
+    assert.equal((await second('days/full-me-main/exercises', 'POST', { ...newExercise, group: 'Из прежних дней' })).status, 400);
+    const created = await second('days/full-me-main/exercises', 'POST', newExercise);
     assert.equal(created.status, 200);
-    assert.equal((await first('days/split-0/exercises', 'POST', newExercise)).status, 200);
+    assert.equal((await first('days/full-me-main/exercises', 'POST', newExercise)).status, 200);
     const customId = created.body.exerciseId;
     const customVariant = `${customId}-1`;
-    const monday = created.body.profiles[0].programs[0].days[0].items;
-    assert.equal(monday[monday.findIndex(item => item.group === 'Трицепс') - 1].id, customId);
+    const fullBody = created.body.profiles[0].programs[1].days[0].items;
+    assert.equal(fullBody[fullBody.findIndex(item => item.group === 'Спина') - 1].id, customId);
     assert.equal((await first(`notes/${customId}`, 'PUT', { body: 'Исправленная подсказка', revision: 0 })).status, 200);
     assert.equal((await first('sets', 'POST', { id: '1'.repeat(32), variantId: customVariant, weight: 45, reps: 10 })).status, 200);
 
@@ -183,8 +202,13 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal(after.notes.find(note => note.id === 'irishka-general').body, 'Новая заметка');
     assert.equal(after.notes.find(note => note.id === customId).body, 'Исправленная подсказка');
     assert.equal(after.exercises[customId].variants[0].target, 50);
-    const fullWednesday = after.profiles[0].programs[1].days.find(day => day.id === 'full-me-2');
-    assert.equal(fullWednesday.items.filter(item => item.id === 'me-split-9').length, 1);
+    const full = after.profiles[0].programs[1].days[0];
+    assert.equal(full.items.filter(item => item.id === 'me-split-9').length, 1);
+    const former = full.items.slice(full.items.findIndex(item => item.group === 'Из прежних дней'));
+    assert.deepEqual(former.map(item => item.id), ['me-full-291', 'me-full-311', formerCustomId]);
+    assert.deepEqual(former[0].links, []);
+    assert.equal(after.exercises[formerCustomId].text, 'Старая техника');
+    assert.ok(after.sets.some(set => set.id === formerFullSet.id && set.variant_id === formerFullSet.variantId));
     assert.ok(after.exercises['me-split-9'].variants.some(variant => variant.id === previousSet.variantId));
     assert.ok(after.sets.some(set => set.variant_id === customVariant && set.weight === 45 && set.reps === 10));
   } finally {

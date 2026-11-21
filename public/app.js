@@ -170,23 +170,24 @@ function workoutPage() {
   const person = profile();
   const recent = selectedSets(person).slice(0, 4);
   const title = workout.title === 'Full body' ? workout.name : workout.title;
-  return `<section class="hero">
-    <div class="hero-content"><div class="eyebrow"><span></span>${e(workout.title === 'Full body' ? plan.name : workout.name)}</div>
+  return `<section class="hero ${plan.singleWorkout ? 'hero-single' : ''}">
+    <div class="hero-content">${plan.singleWorkout ? '' : `<div class="eyebrow"><span></span>${e(workout.title === 'Full body' ? plan.name : workout.name)}</div>`}
     <h1>${e(title)}</h1><p>${workout.items.length} ${exerciseWord(workout.items.length)}</p></div>
   </section>
   <div class="dashboard">
-    <section class="workout-panel" aria-labelledby="workout-title">
+    <section class="workout-panel ${plan.singleWorkout ? 'single-workout' : ''}" aria-labelledby="workout-title">
       <div class="section-head"><h2 id="workout-title">Программа</h2>
         ${person.programs.length > 1 ? `<div class="segmented" aria-label="Программа">${person.programs.map(entry =>
           `<button data-action="program" data-value="${entry.id}" aria-pressed="${plan.id === entry.id}">${e(entry.name)}</button>`).join('')}</div>` : `<span class="program-name">${e(plan.name)}</span>`}
       </div>
-      <div class="day-tabs" aria-label="Дни недели">${weekdays.map((name, index) => {
+      ${plan.singleWorkout ? '' : `<div class="day-tabs" aria-label="Дни недели">${weekdays.map((name, index) => {
         const option = plan.days.find(entry => entry.index === index);
         return `<button data-action="day" data-value="${option?.id ?? ''}" ${option ? `aria-label="${option.name}" aria-pressed="${option.id === workout.id}"` : 'disabled'}>${name}</button>`;
-      }).join('')}</div>
+      }).join('')}</div>`}
       <div class="section-head exercise-head"><h2>Упражнения</h2>
         <button class="button secondary add-exercise" data-action="add-exercise">${icon('plus')} Добавить упражнение</button></div>
-      <div class="exercise-list">${workout.items.map(item => `${item.group ? `<h3 class="muscle-group">${e(item.group)}</h3>` : ''}${exerciseRow(item)}`).join('')}</div>
+      ${plan.singleWorkout ? fullBodyList(workout) : `<div class="exercise-list">${workout.items.map(item =>
+        `${item.group ? `<h3 class="muscle-group">${e(item.group)}</h3>` : ''}${exerciseRow(item)}`).join('')}</div>`}
       ${workout.text ? `<div class="extra-note">${e(workout.text)}</div>` : ''}
       ${plan.text ? `<details class="extra-note"><summary>О программе</summary><p class="note-text">${e(plan.text)}</p></details>` : ''}
     </section>
@@ -199,6 +200,21 @@ function workoutPage() {
       <div class="note-links">${person.notes.map(note => `<button data-action="note" data-value="${note.id}"><span>${e(note.title)}</span>${icon('chevron')}</button>`).join('')}</div>
     </section></aside>
   </div>`;
+}
+
+function fullBodyList(workout) {
+  const groups = [];
+  for (const item of workout.items) {
+    if (item.group) groups.push({ name: item.group, items: [] });
+    groups.at(-1).items.push(item);
+  }
+  const firstOptional = groups.findIndex(group => workout.optionalGroups.includes(group.name));
+  return `<div class="workout-groups">${groups.map((group, index) => `
+    ${index === firstOptional ? '<h3 class="muscle-group">Опционально</h3>' : ''}
+    <details data-workout-group="${e(group.name)}" ${readPreference(`full-body-group:${group.name}`) === '1' ? 'open' : ''}>
+      <summary>${e(group.name)}${icon('down')}</summary>
+      <div class="exercise-list">${group.items.map(exerciseRow).join('')}</div>
+    </details>`).join('')}</div>`;
 }
 
 function exerciseWord(count) {
@@ -284,9 +300,10 @@ function exerciseOption(exercise, nameCounts) {
 }
 
 function programExercises(query = '') {
-  const alreadyOnDay = new Set(day().items.map(item => item.id));
+  const available = new Set(profile().programs.flatMap(plan => plan.days.flatMap(day => day.items.map(item => item.id))));
+  for (const item of day().items) available.delete(item.id);
   const search = query.trim().toLocaleLowerCase('ru-RU');
-  const catalog = Object.values(data.exercises).filter(exercise => exercise.id.startsWith(`${profile().id}-`) && !alreadyOnDay.has(exercise.id));
+  const catalog = [...available].map(id => data.exercises[id]);
   const nameCounts = new Map();
   for (const exercise of catalog) nameCounts.set(exercise.title, (nameCounts.get(exercise.title) ?? 0) + 1);
   return catalog.filter(exercise => exercise.title.toLocaleLowerCase('ru-RU').includes(search))
@@ -307,7 +324,8 @@ function openAddExercise() {
 
 function renderAddExercise() {
   const { mode, draft } = detail;
-  const groups = day().items.flatMap(item => item.group ? [item.group] : []);
+  const workout = day();
+  const groups = workout.groups ?? workout.items.flatMap(item => item.group ? [item.group] : []);
   const catalog = mode === 'existing' ? programExercises(draft.query) : [];
   dialog.innerHTML = `${dialogHeader('Добавить упражнение', `${profile().name} · ${day().name}`)}
     <div class="dialog-body">
@@ -481,6 +499,7 @@ document.addEventListener('submit', async event => {
         const result = await api(`days/${dayId}/exercises`, 'POST', { ...values, id: detail.pending.id });
         data.profiles = result.profiles;
         data.exercises = result.exercises;
+        if (program().singleWorkout && values.group) remember(`full-body-group:${values.group}`, '1');
         dialog.close();
         render();
         const added = app.querySelector(`[data-action="exercise"][data-value="${result.exerciseId}"]`);
@@ -635,6 +654,11 @@ document.addEventListener('input', event => {
   select.innerHTML = addExerciseOptions(catalog, select.value);
   select.form.querySelector('button[type="submit"]').disabled = catalog.length === 0;
 });
+
+document.addEventListener('toggle', event => {
+  const group = event.target.dataset?.workoutGroup;
+  if (group && data && event.target.isConnected) remember(`full-body-group:${group}`, event.target.open ? '1' : '0');
+}, true);
 
 document.addEventListener('change', event => {
   if (requestInProgress) return;
