@@ -1,3 +1,5 @@
+import { bestPerDay, progressChart } from './progress.js';
+
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#detail');
 const notice = document.querySelector('#notice');
@@ -25,6 +27,7 @@ const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&
 const e = value => String(value ?? '').replace(/[&<>"']/g, char => escapes[char]);
 const number = value => value === null || value === undefined ? '—' : numbers.format(value);
 const weight = value => value === null || value === undefined ? '—' : `${number(value)} кг`;
+const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 const preferenceKey = key => data.demo ? `training:${key}` : `training:${data.account.profileId}:${key}`;
 const readPreference = key => localStorage.getItem(preferenceKey(key));
 const remember = (key, value) => localStorage.setItem(preferenceKey(key), value);
@@ -181,7 +184,8 @@ function workoutPage() {
         const option = plan.days.find(entry => entry.index === index);
         return `<button data-action="day" data-value="${option?.id ?? ''}" ${option ? `aria-label="${option.name}" aria-pressed="${option.id === workout.id}"` : 'disabled'}>${name}</button>`;
       }).join('')}</div>
-      <div class="section-head exercise-head"><h2>Упражнения</h2><span class="muted">${e(workout.name)}</span></div>
+      <div class="section-head exercise-head"><h2>Упражнения</h2>
+        <button class="button secondary add-exercise" data-action="add-exercise">${icon('plus')} Добавить упражнение</button></div>
       <div class="exercise-list">${workout.items.map(item => `${item.group ? `<h3 class="muscle-group">${e(item.group)}</h3>` : ''}${exerciseRow(item)}`).join('')}</div>
       ${workout.text ? `<div class="extra-note">${e(workout.text)}</div>` : ''}
       ${plan.text ? `<details class="extra-note"><summary>О программе</summary><p class="note-text">${e(plan.text)}</p></details>` : ''}
@@ -223,10 +227,106 @@ function exerciseRow(item) {
 function historyPage() {
   const entries = selectedSets();
   return `<section class="standard-page"><div class="page-heading"><h1>Журнал</h1><p>${e(profile().name)} · записанные подходы</p></div>
+    ${entries.length ? progressPanel(entries) : ''}
     <section class="tile history-panel" aria-label="История подходов">${entries.length
-      ? `<ul class="set-list">${setRows(entries, true)}</ul>`
+      ? `<h2>История подходов</h2><ul class="set-list">${setRows(entries, true)}</ul>`
       : `<span class="icon-box">${icon('history')}</span><h2>Пока нет подходов</h2><p>Открой упражнение в программе, чтобы записать вес и повторения.</p>
         <button class="button primary" data-action="page" data-value="workout">К тренировкам</button>`}</section></section>`;
+}
+
+function progressPanel(entries) {
+  const loggedVariants = new Set(entries.map(entry => entry.variant_id));
+  const catalog = Object.values(data.exercises).filter(exercise => exercise.variants.some(variant => loggedVariants.has(variant.id)));
+  const preferred = readPreference(`progress-exercise:${profile().id}`);
+  const exercise = catalog.find(candidate => candidate.id === preferred) ?? findVariant(entries[0].variant_id)?.exercise;
+  if (!exercise) return '';
+  const variants = exercise.variants.filter(variant => loggedVariants.has(variant.id));
+  const previousVariant = readPreference(`progress-variant:${exercise.id}`);
+  const variant = variants.find(candidate => candidate.id === previousVariant) ?? variants[0];
+  const sets = entries.filter(entry => entry.variant_id === variant.id);
+  const counts = [...new Set([profile().defaultReps, ...sets.map(entry => entry.reps)])].sort((a, b) => a - b);
+  const previousReps = Number(readPreference(`progress-reps:${variant.id}`));
+  const reps = counts.includes(previousReps) ? previousReps : profile().defaultReps;
+  const points = bestPerDay(sets, reps);
+  const delta = points.length > 1 ? points.at(-1).weight - points[0].weight : null;
+  const current = currentVariant(variant);
+  const option = (value, label, selected) => `<option value="${e(value)}" ${selected ? 'selected' : ''}>${e(label)}</option>`;
+  const nameCounts = new Map();
+  for (const candidate of catalog) nameCounts.set(candidate.title, (nameCounts.get(candidate.title) ?? 0) + 1);
+
+  return `<section class="tile progress-panel" aria-labelledby="progress-title">
+    <div class="tile-head"><span class="icon-box">${icon('activity')}</span><h2 id="progress-title">Прогресс</h2></div>
+    <div class="progress-filters">
+      <label class="select-label">Упражнение<select id="progress-exercise">
+        ${catalog.map(candidate => option(candidate.id, exerciseOption(candidate, nameCounts), candidate.id === exercise.id)).join('')}
+      </select></label>
+      <label class="select-label">Повторения<select id="progress-reps" data-variant="${variant.id}">
+        ${counts.map(count => option(count, count, count === reps)).join('')}
+      </select></label>
+      ${variants.length > 1 || variant.name !== exercise.title ? `<label class="select-label progress-variant">Вариант<select id="progress-variant" data-exercise="${exercise.id}">
+        ${variants.map(entry => option(entry.id, entry.name, entry.id === variant.id)).join('')}
+      </select></label>` : ''}
+    </div>
+    <dl class="progress-metrics">
+      <div><dt>Рабочий вес</dt><dd>${weight(current.working)}</dd></div>
+      <div><dt>Цель</dt><dd>${weight(current.target)}</dd></div>
+      <div><dt>Изменение</dt><dd>${delta > 0 ? '+' : ''}${weight(delta)}</dd></div>
+    </dl>
+    ${points.length ? `<p class="muted chart-caption">Лучший вес за день · ${reps} повт.</p>${progressChart(points)}`
+      : `<p class="muted chart-caption">Подходов на ${reps} повт. пока нет. Выбери другое число повторений.</p>`}
+  </section>`;
+}
+
+function exerciseOption(exercise, nameCounts) {
+  if (nameCounts.get(exercise.title) < 2) return exercise.title;
+  const type = exercise.id.includes('-split-') ? 'Сплит' : exercise.id.includes('-full-') ? 'Full body' : 'Новое';
+  return `${exercise.title} · ${type}`;
+}
+
+function programExercises(query = '') {
+  const alreadyOnDay = new Set(day().items.map(item => item.id));
+  const search = query.trim().toLocaleLowerCase('ru-RU');
+  const catalog = Object.values(data.exercises).filter(exercise => exercise.id.startsWith(`${profile().id}-`) && !alreadyOnDay.has(exercise.id));
+  const nameCounts = new Map();
+  for (const exercise of catalog) nameCounts.set(exercise.title, (nameCounts.get(exercise.title) ?? 0) + 1);
+  return catalog.filter(exercise => exercise.title.toLocaleLowerCase('ru-RU').includes(search))
+    .sort((a, b) => a.title.localeCompare(b.title, 'ru-RU'))
+    .map(exercise => ({ ...exercise, label: exerciseOption(exercise, nameCounts) }));
+}
+
+function addExerciseOptions(catalog, selected) {
+  return catalog.length ? catalog.map(exercise => `<option value="${exercise.id}" ${exercise.id === selected ? 'selected' : ''}>${e(exercise.label)}</option>`).join('')
+    : '<option value="">Упражнения не найдены</option>';
+}
+
+function openAddExercise() {
+  detail = { adding: true, mode: programExercises().length ? 'existing' : 'new', draft: {} };
+  renderDetail();
+  dialog.showModal();
+}
+
+function renderAddExercise() {
+  const { mode, draft } = detail;
+  const groups = day().items.flatMap(item => item.group ? [item.group] : []);
+  const catalog = mode === 'existing' ? programExercises(draft.query) : [];
+  dialog.innerHTML = `${dialogHeader('Добавить упражнение', `${profile().name} · ${day().name}`)}
+    <div class="dialog-body">
+      <div class="segmented detail-tabs" aria-label="Способ добавления">
+        <button data-action="add-mode" data-value="existing" aria-pressed="${mode === 'existing'}">Из программы</button>
+        <button data-action="add-mode" data-value="new" aria-pressed="${mode === 'new'}">Новое</button>
+      </div>
+      <form data-form="exercise" class="stack">
+        ${mode === 'existing' ? `<label class="select-label">Поиск<input type="search" id="exercise-query" name="query" value="${e(draft.query)}" placeholder="Название упражнения"></label>
+          <label class="select-label">Упражнение<select name="exerciseId" id="exercise-choice" required>${addExerciseOptions(catalog, draft.exerciseId)}</select></label>`
+          : `<label class="select-label">Название<input name="title" maxlength="120" required value="${e(draft.title)}"></label>
+            <label class="select-label">Подсказка по технике<textarea name="technique" maxlength="15000" rows="4" placeholder="По желанию">${e(draft.technique)}</textarea></label>
+            <label class="select-label">Цель, кг<input name="target" inputmode="decimal" value="${e(draft.target)}" placeholder="По желанию"></label>`}
+        ${groups.length ? `<label class="select-label">Группа мышц<select name="group">${groups.map(group =>
+          `<option value="${e(group)}" ${group === draft.group ? 'selected' : ''}>${e(group)}</option>`).join('')}</select></label>` : ''}
+        <button type="submit" class="button primary" ${mode === 'existing' && !catalog.length ? 'disabled' : ''}>${icon('plus')} Добавить</button>
+        <p class="form-error" aria-live="polite"></p>
+      </form>
+    </div>`;
 }
 
 function notesPage() {
@@ -258,6 +358,7 @@ function openNote(note) {
 }
 
 function renderDetail() {
+  if (detail.adding) return renderAddExercise();
   if (detail.note) {
     dialog.innerHTML = `${dialogHeader(detail.title, 'Заметки профиля')}
       <div class="dialog-body">${noteForm(detail.note)}<div id="conflict" class="conflict" hidden></div></div>`;
@@ -364,15 +465,36 @@ document.addEventListener('submit', async event => {
         page = 'workout';
         await start(true);
         break;
+      case 'exercise': {
+        const values = { group: fields.group ?? null };
+        if (detail.mode === 'existing') {
+          values.exerciseId = fields.exerciseId;
+        } else {
+          values.title = fields.title.trim();
+          values.technique = fields.technique;
+          values.target = fields.target.trim() ? decimal(fields.target) : null;
+          if (Number.isNaN(values.target)) throw new Error('Укажи цель в килограммах.');
+        }
+        const dayId = day().id;
+        const signature = JSON.stringify([dayId, values]);
+        if (detail.pending?.signature !== signature) detail.pending = { signature, id: randomId() };
+        const result = await api(`days/${dayId}/exercises`, 'POST', { ...values, id: detail.pending.id });
+        data.profiles = result.profiles;
+        data.exercises = result.exercises;
+        dialog.close();
+        render();
+        const added = app.querySelector(`[data-action="exercise"][data-value="${result.exerciseId}"]`);
+        added?.focus({ preventScroll: true });
+        added?.scrollIntoView({ block: 'nearest' });
+        message('Упражнение добавлено.');
+        break;
+      }
       case 'set': {
         const weight = decimal(fields.weight);
         const reps = decimal(fields.reps);
         if (!Number.isFinite(weight) || !Number.isInteger(reps)) throw new Error('Укажи вес и целое число повторений.');
         const signature = `${detail.picked}:${weight}:${reps}`;
-        if (detail.pending?.signature !== signature) {
-          const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
-          detail.pending = { signature, id };
-        }
+        if (detail.pending?.signature !== signature) detail.pending = { signature, id: randomId() };
         const result = await api('sets', 'POST', { id: detail.pending.id, variantId: detail.picked, weight, reps });
         detail.pending = undefined;
         upsert(data.sets, result);
@@ -485,6 +607,13 @@ document.addEventListener('click', async event => {
     case 'page': page = value; render(); window.scrollTo(0, 0); break;
     case 'program': remember(`program:${profile().id}`, value); selectDefaults(); render(); break;
     case 'day': activeDay = value; remember(`day:${program().id}`, value); render(); break;
+    case 'add-exercise': openAddExercise(); break;
+    case 'add-mode':
+      Object.assign(detail.draft, Object.fromEntries(new FormData(dialog.querySelector('[data-form="exercise"]'))));
+      detail.mode = value;
+      renderDetail();
+      dialog.querySelector(`[data-action="add-mode"][data-value="${value}"]`).focus();
+      break;
     case 'exercise': openExercise(day().items.find(item => item.id === value)); break;
     case 'note': openNote(profile().notes.find(note => note.id === value)); break;
     case 'detail-tab': detail.tab = value; detail.editing = undefined; renderDetail(); break;
@@ -497,6 +626,14 @@ document.addEventListener('click', async event => {
       catch { message('Не удалось выйти. Проверь подключение.'); }
       break;
   }
+});
+
+document.addEventListener('input', event => {
+  if (event.target.id !== 'exercise-query' || requestInProgress) return;
+  const catalog = programExercises(event.target.value);
+  const select = dialog.querySelector('#exercise-choice');
+  select.innerHTML = addExerciseOptions(catalog, select.value);
+  select.form.querySelector('button[type="submit"]').disabled = catalog.length === 0;
 });
 
 document.addEventListener('change', event => {
@@ -514,6 +651,16 @@ document.addEventListener('change', event => {
     detail.editing = undefined;
     detail.target = false;
     renderDetail();
+  }
+  const progressKeys = {
+    'progress-exercise': () => `progress-exercise:${profile().id}`,
+    'progress-variant': () => `progress-variant:${event.target.dataset.exercise}`,
+    'progress-reps': () => `progress-reps:${event.target.dataset.variant}`
+  };
+  if (Object.hasOwn(progressKeys, event.target.id)) {
+    remember(progressKeys[event.target.id](), event.target.value);
+    render();
+    document.getElementById(event.target.id)?.focus({ preventScroll: true });
   }
 });
 
@@ -533,8 +680,8 @@ async function refresh() {
     const next = await api('state');
     if (generation !== stateGeneration || dialog.open || !data) return;
     const accountChanged = next.account.profileId !== data.account.profileId;
-    const journalChanged = ['sets', 'variants', 'notes'].some(key => JSON.stringify(next[key]) !== JSON.stringify(data[key]));
-    if (accountChanged || journalChanged) {
+    const changed = ['sets', 'variants', 'notes', 'profiles'].some(key => JSON.stringify(next[key]) !== JSON.stringify(data[key]));
+    if (accountChanged || changed) {
       data = next;
       if (accountChanged) {
         activeProfile = readPreference('profile') ?? data.account.profileId;

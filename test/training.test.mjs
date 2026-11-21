@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { exercises, profiles } from '../seed.mjs';
+import { bestPerDay } from '../public/progress.js';
 
 test('импорт сохраняет оригиналы, варианты и десятичные веса', async () => {
   const files = ['TrainingApp_1.txt', 'Training_app2.txt'];
@@ -40,6 +41,18 @@ test('импорт сохраняет оригиналы, варианты и д
   assert.equal(exercises['me-full-289'].title, exercises['me-split-70'].title);
   assert.equal(exercises['me-full-292'].title, exercises['me-split-153'].title);
   assert.match(exercises['me-split-153'].text, /^телега на ноги /);
+});
+
+test('график берёт лучший вес за день при точном совпадении повторений', () => {
+  const logged = (day, hour, weight, reps) => ({
+    recorded_at: new Date(2026, 10, day, hour).toISOString(), weight, reps
+  });
+  const sets = [logged(21, 15, 75, 10), logged(17, 14, 70, 10), logged(21, 16, 80, 6), logged(17, 15, 72, 10)];
+  assert.deepEqual(bestPerDay(sets, 10), [
+    { day: Date.UTC(2026, 10, 17), weight: 72 }, { day: Date.UTC(2026, 10, 21), weight: 75 }
+  ]);
+  assert.deepEqual(bestPerDay(sets, 6), [{ day: Date.UTC(2026, 10, 21), weight: 80 }]);
+  assert.deepEqual(bestPerDay(sets, 12), []);
 });
 
 const me = { login: 'owner', password: 'a1t' };
@@ -134,6 +147,25 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal((await first(`variants/${lift}`, 'PUT', { revision: 1, target: 40 })).body.target, 40);
     assert.equal((await first('notes/irishka-general', 'PUT', { body: 'Новая заметка', revision: 0 })).status, 200);
     assert.equal((await second('notes/irishka-general', 'PUT', { body: 'Старая версия', revision: 0 })).status, 409);
+
+    const existing = { id: 'd'.repeat(32), exerciseId: 'me-split-9' };
+    assert.equal((await first('days/full-me-2/exercises', 'POST', existing)).status, 200);
+    assert.equal((await second('days/full-me-2/exercises', 'POST', existing)).status, 200);
+    assert.equal((await second('days/full-me-2/exercises', 'POST', { ...existing, id: 'e'.repeat(32) })).status, 409);
+    assert.equal((await second('days/full-irishka-0/exercises', 'POST', existing)).status, 404);
+
+    const newExercise = { id: 'f'.repeat(32), group: 'Грудь', title: 'Новый жим', technique: 'Контролировать опускание', target: 50 };
+    assert.equal((await second('days/split-0/exercises', 'POST', { ...newExercise, group: 'Ноги' })).status, 400);
+    const created = await second('days/split-0/exercises', 'POST', newExercise);
+    assert.equal(created.status, 200);
+    assert.equal((await first('days/split-0/exercises', 'POST', newExercise)).status, 200);
+    const customId = created.body.exerciseId;
+    const customVariant = `${customId}-1`;
+    const monday = created.body.profiles[0].programs[0].days[0].items;
+    assert.equal(monday[monday.findIndex(item => item.group === 'Трицепс') - 1].id, customId);
+    assert.equal((await first(`notes/${customId}`, 'PUT', { body: 'Исправленная подсказка', revision: 0 })).status, 200);
+    assert.equal((await first('sets', 'POST', { id: '1'.repeat(32), variantId: customVariant, weight: 45, reps: 10 })).status, 200);
+
     assert.equal((await second('logout', 'POST')).status, 200);
     assert.equal((await second('state')).status, 401);
     assert.equal((await first('state')).status, 200);
@@ -145,10 +177,16 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal(reopened.status, 200);
     assert.equal((await restarted('login', 'POST', me)).status, 200);
     const after = reopened.body;
-    assert.equal(after.sets[0].weight, 37.5);
+    assert.equal(after.sets.find(set => set.id === entry.id).weight, 37.5);
     assert.deepEqual(after.variants.find(row => row.id === lift), { id: lift, working: 37.5, target: 40, revision: 2 });
     assert.equal(after.variants.find(row => row.id === previousSet.variantId).working, 115);
-    assert.equal(after.notes[0].body, 'Новая заметка');
+    assert.equal(after.notes.find(note => note.id === 'irishka-general').body, 'Новая заметка');
+    assert.equal(after.notes.find(note => note.id === customId).body, 'Исправленная подсказка');
+    assert.equal(after.exercises[customId].variants[0].target, 50);
+    const fullWednesday = after.profiles[0].programs[1].days.find(day => day.id === 'full-me-2');
+    assert.equal(fullWednesday.items.filter(item => item.id === 'me-split-9').length, 1);
+    assert.ok(after.exercises['me-split-9'].variants.some(variant => variant.id === previousSet.variantId));
+    assert.ok(after.sets.some(set => set.variant_id === customVariant && set.weight === 45 && set.reps === 10));
   } finally {
     if (server) await server.stop();
     await rm(folder, { recursive: true, force: true });

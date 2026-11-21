@@ -86,7 +86,9 @@ select {
 .day-tabs button { border: 1px solid #373b35; background: #222522; border-radius: 10px; color: #e3e5dd; min-height: 45px; font-weight: 700; padding: 0; }
 .day-tabs button:disabled { border-color: #2a2c2b; background: #181a1a; color: #6d716b; }
 .day-tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
-.exercise-head { padding-bottom: 12px; }
+.exercise-head { padding-bottom: 12px; flex-wrap: wrap; }
+.add-exercise { font-size: .875rem; }
+.add-exercise svg { width: 17px; height: 17px; }
 .exercise-list { display: grid; gap: 7px; }
 .muscle-group { padding: 10px 1px 2px; font-size: .95rem; color: var(--muted); }
 .muscle-group::first-letter { text-transform: uppercase; }
@@ -123,6 +125,20 @@ select {
 .note-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; color: #e1e3db; }
 summary { cursor: pointer; padding: 5px 0; font-weight: 700; }
 .history-panel > .icon-box, .history-panel > h2, .history-panel > p { margin-bottom: 12px; }
+.progress-panel { margin-bottom: 14px; }
+.progress-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, .42fr); gap: 10px; }
+.progress-variant { grid-column: 1 / -1; }
+.progress-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 16px 0 13px; }
+.progress-metrics > div { background: #22282b; border-radius: 10px; padding: 8px; }
+.progress-metrics dt { color: var(--muted); font-size: .8rem; line-height: 1.25; }
+.progress-metrics dd { margin: 4px 0 0; font-size: 1.05rem; font-weight: 750; }
+.chart-caption { font-size: .875rem; }
+.progress-chart { display: block; width: 100%; max-height: 239px; margin: 10px auto 6px; }
+.progress-chart text { fill: var(--muted); font-size: 12px; }
+.chart-grid { stroke: var(--line); stroke-width: 1; }
+.chart-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.chart-point { fill: var(--accent); stroke: var(--panel); stroke-width: 1.5; }
+.progress-values summary { cursor: pointer; padding: 7px 0; }
 .set-list { list-style: none; padding: 0; }
 .set-row, .detail-set { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 11px 0; border-top: 1px solid var(--line); }
 .set-row > div:first-child, .detail-set > div { display: grid; gap: 4px; min-width: 0; }

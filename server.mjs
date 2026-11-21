@@ -66,8 +66,19 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS custom_exercises (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, technique TEXT NOT NULL, target REAL
+  );
+  CREATE TABLE IF NOT EXISTS day_exercises (
+    id TEXT PRIMARY KEY, day_id TEXT NOT NULL, exercise_id TEXT NOT NULL, muscle_group TEXT,
+    UNIQUE (day_id, exercise_id)
+  );
 `);
 
+const workoutDays = new Map(profiles.flatMap(profile => profile.programs.flatMap(program =>
+  program.days.map(day => [day.id, { day, profileId: profile.id }])
+)));
+const programItems = new Map([...workoutDays.values()].flatMap(({ day }) => day.items.map(item => [item.id, item])));
 const allVariants = new Map(Object.values(exercises).flatMap(exercise =>
   exercise.variants.map(variant => [variant.id, { ...variant, loggable: exercise.loggable !== false }])
 ));
@@ -78,6 +89,7 @@ const noteKeys = new Set([
 const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/progress.js', ['progress.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
   ['/icon.png', ['icon.png', 'image/png']],
@@ -167,8 +179,91 @@ function validWeight(weight) {
   return Number.isFinite(weight) && weight >= 0 && weight <= 2000;
 }
 
+const customExercise = id => db.prepare('SELECT * FROM custom_exercises WHERE id = ?').get(id);
+
+function workoutData() {
+  const catalog = { ...exercises };
+  for (const { id, title, technique, target } of db.prepare('SELECT * FROM custom_exercises').all()) {
+    catalog[id] = { id, title, text: technique, variants: [{ id: `${id}-1`, name: title, working: null, target }] };
+  }
+  const additions = db.prepare('SELECT * FROM day_exercises ORDER BY rowid').all();
+  const plans = profiles.map(profile => ({ ...profile, programs: profile.programs.map(program => ({
+    ...program, days: program.days.map(day => {
+      const groups = new Map();
+      for (const row of additions.filter(entry => entry.day_id === day.id)) {
+        const source = programItems.get(row.exercise_id);
+        const item = { id: row.exercise_id, links: source?.links ?? [], loggable: source?.loggable ?? true };
+        if (source?.linkOnly) item.linkOnly = true;
+        if (!groups.has(row.muscle_group)) groups.set(row.muscle_group, []);
+        groups.get(row.muscle_group).push(item);
+      }
+      if (!groups.size) return day;
+      let group = null;
+      const items = [];
+      for (const item of day.items) {
+        if (item.group) {
+          items.push(...(groups.get(group) ?? []));
+          group = item.group;
+        }
+        items.push(item);
+      }
+      items.push(...(groups.get(group) ?? []));
+      return { ...day, items };
+    })
+  })) }));
+  return { profiles: plans, exercises: catalog };
+}
+
+function addExercise(dayId, body) {
+  const workout = workoutDays.get(dayId);
+  if (!workout) throw new RequestError(404, 'Тренировочный день не найден.');
+  const { day, profileId } = workout;
+  const { id, group = null, technique = '', target = null } = body;
+  if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) throw new RequestError(400, 'Не удалось сохранить упражнение.');
+  const groups = day.items.flatMap(item => item.group ? [item.group] : []);
+  if (groups.length ? !groups.includes(group) : group !== null) throw new RequestError(400, 'Выбери группу упражнений для этого дня.');
+
+  const creating = body.exerciseId === undefined;
+  const exerciseId = creating ? `${profileId}-custom-${id}` : body.exerciseId;
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  if (creating && (!title || title.length > 120 || typeof technique !== 'string' || technique.length > 15_000)) {
+    throw new RequestError(400, 'Укажи название до 120 символов и подсказку до 15 000 символов.');
+  }
+  if (creating && target !== null && !validWeight(target)) throw new RequestError(400, 'Укажи цель от 0 до 2000 кг.');
+  if (!creating && (typeof exerciseId !== 'string' || !exerciseId.startsWith(`${profileId}-`)
+    || !(Object.hasOwn(exercises, exerciseId) || customExercise(exerciseId)))) {
+    throw new RequestError(404, 'Упражнение в этом профиле не найдено.');
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const previous = db.prepare('SELECT * FROM day_exercises WHERE id = ?').get(id);
+    if (previous) {
+      const saved = creating ? customExercise(exerciseId) : undefined;
+      if (previous.day_id !== dayId || previous.exercise_id !== exerciseId || previous.muscle_group !== group
+        || (creating && (!saved || saved.title !== title || saved.technique !== technique || saved.target !== target))) {
+        throw new RequestError(409, 'Это добавление уже сохранено с другими данными.');
+      }
+    } else {
+      const added = db.prepare('SELECT 1 FROM day_exercises WHERE day_id = ? AND exercise_id = ?').get(dayId, exerciseId);
+      if (added || day.items.some(item => item.id === exerciseId)) throw new RequestError(409, 'Это упражнение уже есть в выбранном дне.');
+      if (creating) db.prepare('INSERT INTO custom_exercises VALUES (?, ?, ?, ?)').run(exerciseId, title, technique, target);
+      db.prepare('INSERT INTO day_exercises VALUES (?, ?, ?, ?)').run(id, dayId, exerciseId, group);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  return { ...workoutData(), exerciseId };
+}
+
 function variantState(id) {
-  const variant = allVariants.get(id);
+  let variant = allVariants.get(id);
+  if (!variant && typeof id === 'string' && id.endsWith('-1')) {
+    const custom = customExercise(id.slice(0, -2));
+    if (custom) variant = { loggable: true, working: null, target: custom.target };
+  }
   if (!variant?.loggable) throw new RequestError(404, 'Вариант упражнения не найден.');
   return db.prepare('SELECT * FROM variant_state WHERE id = ?').get(id)
     ?? { id, working: variant.working, target: variant.target, revision: 0 };
@@ -200,12 +295,16 @@ async function api(request, response, path) {
   }
   if (path === '/api/state' && request.method === 'GET') {
     return send(response, 200, {
-      profiles, exercises, demo,
+      ...workoutData(), demo,
       account: { profileId: session.account.profileId },
       sets: db.prepare('SELECT * FROM sets ORDER BY recorded_at DESC, rowid DESC').all(),
       variants: db.prepare('SELECT * FROM variant_state').all(),
       notes: db.prepare('SELECT * FROM note_state').all()
     });
+  }
+  const dayMatch = path.match(/^\/api\/days\/([\w-]+)\/exercises$/);
+  if (dayMatch && request.method === 'POST') {
+    return send(response, 200, addExercise(dayMatch[1], await readJson(request)));
   }
   if (path === '/api/sets' && request.method === 'POST') {
     const { id, variantId, weight, reps } = await readJson(request);
@@ -241,7 +340,7 @@ async function api(request, response, path) {
   const noteMatch = path.match(/^\/api\/notes\/([\w-]+)$/);
   if (noteMatch && request.method === 'PUT') {
     const id = noteMatch[1];
-    if (!noteKeys.has(id)) throw new RequestError(404, 'Заметка не найдена.');
+    if (!noteKeys.has(id) && !customExercise(id)) throw new RequestError(404, 'Заметка не найдена.');
     const { body, revision } = await readJson(request);
     if (typeof body !== 'string' || body.length > 15_000 || !Number.isInteger(revision) || revision < 0) {
       throw new RequestError(400, 'Заметка должна содержать не более 15 000 символов.');
