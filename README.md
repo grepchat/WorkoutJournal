@@ -39,7 +39,7 @@ npm start
    | `TRAINING_HOST` | `0.0.0.0` |
    | `TRAINING_DB` | `/data/training.sqlite` |
    | `TRAINING_HTTPS` | `1` |
-   | `TRAINING_ORIGIN` | Выданный `https://…` без завершающего `/` |
+   | `TRAINING_ORIGIN` | Внешний HTTPS-адрес из раздела «Домены», например `https://training.example.com`. Также можно вставить только имя домена. |
    | `TRAINING_ME_PASSWORD` | Твой пароль от 3 символов. Добавь как секрет в панели. |
    | `TRAINING_IRISHKA_PASSWORD` | Пароль Иришки от 3 символов. Добавь как отдельный секрет в панели. |
    | `TRAINING_ME_LOGIN` | Необязательно. По умолчанию `me`. |

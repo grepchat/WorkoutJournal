@@ -32,13 +32,14 @@ test('импорт сохраняет оригиналы, варианты и д
 
 const me = { login: 'owner', password: 'a1t' };
 const irishka = { login: 'irishka', password: 'b2s' };
+const proxyOrigin = 'https://training.example.test';
 
-async function serve(db) {
+async function serve(db, originSetting) {
   const child = spawn(process.execPath, ['server.mjs'], {
     env: { ...process.env, TRAINING_HOST: '127.0.0.1', TRAINING_PORT: '0', TRAINING_DEMO: '0',
       TRAINING_ME_LOGIN: me.login, TRAINING_ME_PASSWORD: me.password,
       TRAINING_IRISHKA_LOGIN: irishka.login, TRAINING_IRISHKA_PASSWORD: irishka.password,
-      TRAINING_DB: db, TRAINING_HTTPS: '0', TRAINING_ORIGIN: '' },
+      TRAINING_DB: db, TRAINING_HTTPS: '1', TRAINING_ORIGIN: originSetting },
     stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true
   });
   const done = once(child, 'exit');
@@ -57,7 +58,7 @@ async function serve(db) {
 
 function client(origin, initialCookie = '') {
   let cookie = initialCookie;
-  return async (path, method = 'GET', data, from = origin) => {
+  return async (path, method = 'GET', data, from = proxyOrigin) => {
     const response = await fetch(`${origin}/api/${path}`, {
       method, headers: { origin: from, cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(data)
     });
@@ -89,7 +90,7 @@ test('два аккаунта ведут оба профиля и открыва
     } finally {
       oldDb.close();
     }
-    server = await serve(db);
+    server = await serve(db, ` ${proxyOrigin}/ `);
     const first = client(server.origin);
     const second = client(server.origin);
     const lift = 'irishka-full-13-1';
@@ -126,9 +127,11 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal((await first('state')).status, 200);
 
     await server.stop();
-    server = await serve(db);
-    const reopened = await client(server.origin, firstLogin.cookie)('state');
+    server = await serve(db, new URL(proxyOrigin).host);
+    const restarted = client(server.origin, firstLogin.cookie);
+    const reopened = await restarted('state');
     assert.equal(reopened.status, 200);
+    assert.equal((await restarted('login', 'POST', me)).status, 200);
     const after = reopened.body;
     assert.equal(after.sets[0].weight, 37.5);
     assert.deepEqual(after.variants.find(row => row.id === lift), { id: lift, working: 37.5, target: 40, revision: 2 });

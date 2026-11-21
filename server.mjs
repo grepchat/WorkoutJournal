@@ -9,11 +9,23 @@ const host = process.env.TRAINING_HOST ?? '127.0.0.1';
 const port = Number(process.env.TRAINING_PORT ?? 3000);
 const demo = process.env.TRAINING_DEMO === '1';
 const httpsOnly = process.env.TRAINING_HTTPS === '1';
-const publicOrigin = process.env.TRAINING_ORIGIN || undefined;
+const publicOrigin = readPublicOrigin();
 
 if (demo && host !== '127.0.0.1') throw new Error('Демо доступно только на 127.0.0.1.');
-if (httpsOnly && (!publicOrigin || new URL(publicOrigin).origin !== publicOrigin || !publicOrigin.startsWith('https://'))) {
-  throw new Error('Укажи TRAINING_ORIGIN в формате https://example.com без завершающего слеша.');
+
+function readPublicOrigin() {
+  const setting = process.env.TRAINING_ORIGIN?.trim();
+  if (!setting) {
+    if (httpsOnly) throw new Error('TRAINING_ORIGIN не задана. Добавь внешний HTTPS-адрес в переменные этапа «Запуск».');
+    return undefined;
+  }
+  const address = httpsOnly && !setting.includes('://') ? `https://${setting}` : setting;
+  const url = URL.parse(address);
+  const allowedProtocol = url?.protocol === 'https:' || (!httpsOnly && url?.protocol === 'http:');
+  if (!allowedProtocol || url.href !== `${url.origin}/`) {
+    throw new Error('В TRAINING_ORIGIN укажи внешний адрес сайта, например https://training.example.com, без пути и параметров.');
+  }
+  return url.origin;
 }
 
 const normalizeLogin = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
