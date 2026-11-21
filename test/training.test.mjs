@@ -51,6 +51,14 @@ test('импорт сохраняет оригиналы, варианты и д
   assert.equal(exercises['irishka-full-25'].title, 'Сгибание рук с гантелями (бицепс)');
   assert.equal(exercises['irishka-full-31'].title, 'Сгибание ног в тренажере (заднее бедро)');
   assert.equal(exercises['irishka-full-31'].variants[0].id, 'irishka-full-31-1');
+  for (const [exerciseId, names] of [
+    ['irishka-full-13', ['В тренажёре', 'Со штангой']],
+    ['irishka-full-14', ['На верх груди', 'На середину груди']]
+  ]) {
+    const variants = exercises[exerciseId].variants;
+    assert.deepEqual(variants.filter(variant => !variant.archived).map(variant => variant.name), names);
+    assert.equal(variants.find(variant => variant.archived).id, `${exerciseId}-1`);
+  }
 });
 
 test('график берёт лучший вес за день при точном совпадении повторений', () => {
@@ -155,6 +163,10 @@ test('два аккаунта ведут оба профиля и открыва
   try {
     const previousSet = { id: 'b'.repeat(32), variantId: 'me-split-9-1', weight: 115, reps: 10 };
     const formerFullSet = { id: '2'.repeat(32), variantId: 'me-full-291-1', weight: 16, reps: 10 };
+    const previousIrishkaSets = [
+      { id: '5'.repeat(32), variantId: 'irishka-full-13-1', weight: 30, reps: 12 },
+      { id: '6'.repeat(32), variantId: 'irishka-full-14-1', weight: 8, reps: 12 }
+    ];
     const formerCustomId = `me-custom-${'0'.repeat(32)}`;
     const oldToken = 'c'.repeat(64);
     const oldDb = new DatabaseSync(db);
@@ -177,6 +189,11 @@ test('два аккаунта ведут оба профиля и открыва
       oldDb.prepare('INSERT INTO sets VALUES (?, ?, ?, ?, ?)').run(
         formerFullSet.id, formerFullSet.variantId, formerFullSet.weight, formerFullSet.reps, '2026-01-02T00:00:00.000Z'
       );
+      for (const set of previousIrishkaSets) {
+        oldDb.prepare('INSERT INTO sets VALUES (?, ?, ?, ?, ?)').run(
+          set.id, set.variantId, set.weight, set.reps, '2026-01-02T00:00:00.000Z'
+        );
+      }
       oldDb.prepare('INSERT INTO note_state VALUES (?, ?, ?)').run('me-full-311', 'Подсказка из прежнего дня', 1);
       oldDb.prepare('INSERT INTO custom_exercises VALUES (?, ?, ?, ?)').run(formerCustomId, 'Добавлено раньше', 'Старая техника', 30);
       oldDb.prepare('INSERT INTO day_exercises VALUES (?, ?, ?, ?)').run('0'.repeat(32), 'full-me-4', formerCustomId, null);
@@ -187,7 +204,7 @@ test('два аккаунта ведут оба профиля и открыва
     server = await serve(db, ` ${proxyOrigin}/ `);
     const first = client(server.origin);
     const second = client(server.origin);
-    const lift = 'irishka-full-13-1';
+    const lift = 'irishka-full-13-2';
     const entry = { id: 'a'.repeat(32), variantId: lift, weight: 37.5, reps: 12 };
     assert.equal((await first('state')).status, 401);
     assert.equal((await first('coach')).status, 401);
@@ -208,10 +225,14 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal((await first('sets', 'POST', entry)).status, 200);
     assert.equal((await first('sets', 'POST', { ...entry, weight: 38 })).status, 409);
     const before = (await second('state')).body;
-    assert.equal(before.sets.length, 3);
+    assert.equal(before.sets.length, 5);
     assert.equal(before.sets[0].variant_id, lift);
     assert.ok(before.sets.some(set => set.id === previousSet.id));
     assert.equal(before.variants.length, 0);
+    for (const set of previousIrishkaSets) {
+      assert.ok(before.sets.some(row => row.id === set.id && row.variant_id === set.variantId));
+      assert.equal((await first('sets', 'POST', { ...set, id: '7'.repeat(32) })).status, 404);
+    }
 
     assert.equal((await first(`sets/${entry.id}/working`, 'PUT', { revision: 0 })).body.working, 37.5);
     assert.equal((await second(`sets/${previousSet.id}/working`, 'PUT', { revision: 0 })).body.working, 115);
@@ -284,6 +305,9 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal((await restarted('login', 'POST', me)).status, 200);
     const after = reopened.body;
     assert.equal(after.sets.find(set => set.id === entry.id).weight, 37.5);
+    for (const set of previousIrishkaSets) {
+      assert.ok(after.sets.some(row => row.id === set.id && row.variant_id === set.variantId && row.weight === set.weight));
+    }
     assert.deepEqual(after.variants.find(row => row.id === lift), { id: lift, working: 37.5, target: 40, revision: 2 });
     assert.equal(after.variants.find(row => row.id === previousSet.variantId).working, 115);
     assert.equal(after.notes.find(note => note.id === 'irishka-general').body, 'Новая заметка');

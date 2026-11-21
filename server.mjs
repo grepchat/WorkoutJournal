@@ -89,7 +89,9 @@ const programItems = new Map([
   ...[...workoutDays.values()].flatMap(({ day }) => day.items)
 ].map(item => [item.id, item]));
 const allVariants = new Map(Object.values(exercises).flatMap(exercise =>
-  exercise.variants.map(variant => [variant.id, { ...variant, exerciseId: exercise.id, loggable: exercise.loggable !== false }])
+  exercise.variants.map(variant => [variant.id, {
+    ...variant, exerciseId: exercise.id, loggable: exercise.loggable !== false && !variant.archived
+  }])
 ));
 const gigaKey = process.env.TRAINING_GIGACHAT_KEY?.trim();
 const coach = createCoach(db, { attachJournal, generate: !demo && gigaKey ? createGigaChat(gigaKey) : undefined });

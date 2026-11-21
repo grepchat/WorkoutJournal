@@ -146,7 +146,8 @@ function choices(item) {
   return ids.flatMap(id => {
     const exercise = data.exercises[id];
     if (exercise.loggable === false) return [];
-    return exercise.variants.map(variant => ({ ...variant, exercise, primary: id === item.id }));
+    return exercise.variants.filter(variant => !variant.archived)
+      .map(variant => ({ ...variant, exercise, primary: id === item.id }));
   });
 }
 
@@ -596,6 +597,9 @@ function setsTab(previous, sets, exercise) {
   const note = currentNote(exercise.id, exercise.text);
   const defaultWeight = last?.weight ?? previous.working ?? previous.target;
   const reps = last?.reps ?? Number(note.body.match(/подхода?\s+по\s+(\d+)\s+раз/i)?.[1] ?? profile().defaultReps);
+  const archived = exercise.variants.find(variant => variant.archived);
+  const archivedSets = archived ? data.sets.filter(entry => entry.variant_id === archived.id) : [];
+  const archivedWeight = archived && currentVariant(archived);
   return `<div class="metrics"><div><span>Рабочий вес</span><strong>${weight(previous.working)}</strong></div>
     <div><span>Цель</span><strong>${weight(previous.target)}</strong><button class="icon-button edit-target" data-action="target" aria-label="Изменить цель">${icon('edit')}</button></div></div>
     ${detail.target ? `<form data-form="target" data-revision="${previous.revision}" class="target-form">
@@ -609,7 +613,10 @@ function setsTab(previous, sets, exercise) {
     </section>
     <section class="detail-history"><h3>История подходов</h3>
     ${sets.length ? `<ul class="set-list">${sets.map(entry => `<li class="detail-set"><div><strong>${weight(entry.weight)} <span>× ${entry.reps}</span></strong><time datetime="${e(entry.recorded_at)}">${e(dateLabel.format(new Date(entry.recorded_at)))}</time></div>
-      ${entry.weight === previous.working ? '' : `<button class="button subtle" data-action="working" data-value="${entry.id}" data-revision="${previous.revision}">Сделать рабочим</button>`}</li>`).join('')}</ul><p id="working-feedback" class="form-error" aria-live="polite"></p>` : '<p class="muted">Здесь появятся подходы этого варианта.</p>'}</section>`;
+      ${entry.weight === previous.working ? '' : `<button class="button subtle" data-action="working" data-value="${entry.id}" data-revision="${previous.revision}">Сделать рабочим</button>`}</li>`).join('')}</ul><p id="working-feedback" class="form-error" aria-live="polite"></p>` : '<p class="muted">Здесь появятся подходы этого варианта.</p>'}</section>
+    ${archivedSets.length || archivedWeight?.revision ? `<details class="extra-note archived-sets"><summary>Старые записи без указания варианта</summary>
+      ${archivedWeight.revision ? `<p class="muted note-text">Рабочий вес ${weight(archivedWeight.working)} · Цель ${weight(archivedWeight.target)}</p>` : ''}
+      <ul class="set-list">${setRows(archivedSets)}</ul></details>` : ''}`;
 }
 
 function upsert(list, item) {

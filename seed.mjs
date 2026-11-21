@@ -123,12 +123,14 @@ export const fullBodyWorkout = {
 };
 
 const irishkaOptions = {
-  13: ['Ягодичный мост'],
+  13: ['В тренажёре', 'Со штангой'],
+  14: ['На верх груди', 'На середину груди'],
   15: ['Вертикальная тяга', 'гравитрон'],
   18: ['С канатом', 'С гантелью'],
   20: ['Румынская тяга'],
   28: ['Приседания в Смите', 'Жим ногами']
 };
+const previouslyUnspecifiedIrishkaVariants = new Set([13, 14]);
 const irishkaTitles = {
   16: 'Гоблет-присед',
   18: 'Разгибания на трицепс — канат или гантель',
@@ -142,10 +144,12 @@ const irishka = [[0, 13, 18], [2, 20, 25, 26], [4, 28, 33]].map(([index, from, t
   const items = [];
   for (let line = from; line <= to; line++) {
     const text = source(1, line);
-    const options = irishkaOptions[line];
+    const variants = (irishkaOptions[line] ?? []).map(name => ({ name, working: null, target: null }));
+    if (previouslyUnspecifiedIrishkaVariants.has(line)) {
+      variants.unshift({ name: 'Без указания варианта', working: null, target: null, archived: true });
+    }
     const links = line === 30 ? ['irishka-full-13', 'irishka-full-20'] : [];
-    const id = add(1, `full-${line}`, irishkaTitles[line] ?? itemTitle(text), text,
-      options?.map(name => ({ name, working: null, target: null })));
+    const id = add(1, `full-${line}`, irishkaTitles[line] ?? itemTitle(text), text, variants);
     items.push({ id, links, linkOnly: line === 30, loggable: true });
   }
   return makeDay('full-irishka', index, 'Full body', items, extra ? source(1, extra) : '');
