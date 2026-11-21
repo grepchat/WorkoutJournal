@@ -36,7 +36,7 @@ const proxyOrigin = 'https://training.example.test';
 
 async function serve(db, originSetting) {
   const child = spawn(process.execPath, ['server.mjs'], {
-    env: { ...process.env, TRAINING_HOST: '127.0.0.1', TRAINING_PORT: '0', TRAINING_DEMO: '0',
+    env: { ...process.env, TRAINING_HOST: '\t127.0.0.1 ', TRAINING_PORT: '0', TRAINING_DEMO: '0',
       TRAINING_ME_LOGIN: me.login, TRAINING_ME_PASSWORD: me.password,
       TRAINING_IRISHKA_LOGIN: irishka.login, TRAINING_IRISHKA_PASSWORD: irishka.password,
       TRAINING_DB: db, TRAINING_HTTPS: '1', TRAINING_ORIGIN: originSetting },

@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { exercises, profiles } from './seed.mjs';
 
-const host = process.env.TRAINING_HOST ?? '127.0.0.1';
+const host = process.env.TRAINING_HOST?.trim() || '127.0.0.1';
 const port = Number(process.env.TRAINING_PORT ?? 3000);
 const demo = process.env.TRAINING_DEMO === '1';
 const httpsOnly = process.env.TRAINING_HTTPS === '1';
