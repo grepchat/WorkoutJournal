@@ -1,0 +1,131 @@
+import { readFileSync } from 'node:fs';
+
+const notes = ['TrainingApp_1.txt', 'Training_app2.txt'].map(file =>
+  readFileSync(new URL(file, import.meta.url), 'utf8')
+);
+const lines = notes.map(note => note.split(/\r?\n/));
+const source = (profile, from, to = from) => lines[profile].slice(from - 1, to).join('\n');
+const first = line => source(0, line).trim();
+const days = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
+export const exercises = {};
+
+function add(profile, key, title, text, versions = []) {
+  const id = `${profile ? 'irishka' : 'me'}-${key}`;
+  const variants = versions.length ? versions : [{ name: title, working: null, target: null }];
+  const indexed = variants.map((variant, index) => ({ ...variant, id: `${id}-${index + 1}` }));
+  exercises[id] = { id, title, text, variants: indexed };
+  return id;
+}
+
+// Line ranges index the original, versioned notes. The complete text is also available in the app.
+const splitDays = [
+  [0, 'Грудь + трицепс', [
+    [9, 13, [10, 11, 12, 13]], [15, 21, [17, 19, [20, 21]]], [23, 24, [23, 24], 'Жим в смите'],
+    [26, 29, [27, 28, 29]], [31, 33, [33]], [35, 38, [38]], [40, 41, [41]], [43, 44, [44]],
+    [46, 47, [47]], [49, 50, [50]], [52, 53, [53]], [55, 56, [56]], [58, 63, [59, 60, 61, [62, 63]]]
+  ]],
+  [2, 'Спина + бицепс + предплечья', [
+    [67, 68, [68]], [70, 74, [71, [72, 73], 74]], [76, 78, [77, 78]], [80, 81, [81]], [83, 84, [84]],
+    [86, 87, [87]], [89, 90, [90]], [92, 92], [94, 96, [95, 96]], [98, 102, [[100, 100, 'С бинтами'], 102]],
+    [104, 105, [105]], [107, 111, [110, 111]], [113, 116, [114, 115, 116]], [118, 121, [119, 120, 121]],
+    [123, 125, [124, 125]], [127, 129, [129]], [131, 131], [135, 137, [137]], [139, 141, [141]], [143, 144]
+  ]],
+  [4, 'Ноги + плечи + пресс', [
+    [148, 151, [[149, 149, 'В смите на квадры'], [150, 150, 'В смите на ягодицы'], 151]], [153, 154, [154]],
+    [156, 159, [157, 158, 159]], [161, 164, [163, 164]], [166, 167], [169, 170, [170]], [172, 173, [173]],
+    [175, 176, [176]], [178, 180, [179, 180]], [182, 186, [184, 185, 186]], [188, 189, [189]],
+    [191, 196, [194, 195, 196]], [198, 202, [200, 201, 202]], [204, 204], [206, 209, [207, 208, 209]],
+    [211, 211], [215, 217, [217]], [219, 220, [220]], [222, 224, [223]], [226, 229, [227, 228, 229]],
+    [231, 232, [232]], [234, 234, [], 'плечи задняя дельта с гантелями'],
+    [236, 237, [237], 'изолирующий жим плечами под 90° (передняя дельта)'], [239, 241, [241]],
+    [245, 246], [248, 250, [250]], [252, 254, [254]], [256, 256], [258, 259], [261, 262, [], undefined, false],
+    [264, 266, [266]], [268, 269]
+  ]],
+  [5, 'Кардио', [[272, 273, [], 'Кардио или растяжка', false], [275, 276, [], 'Бег', false]]]
+];
+
+function variantFrom(lineRange, title) {
+  const [from, to = from, label] = Array.isArray(lineRange) ? lineRange : [lineRange];
+  const raw = source(0, from, to);
+  const normalized = raw.trim().replace(/\s+/g, ' ');
+  const match = normalized.match(/(?:^|:\s*)(\d+(?:[,.]\d+)?)\s*кг(?:\s*\+\s*(\d+(?:[,.]\d+)?)\s*кг)?(?:$|\s+-\s+)/i);
+  const amount = value => value === undefined ? null : Number(value.replace(',', '.'));
+  const name = label ?? ((match?.index === 0 || from === 179) ? title : normalized.replace(/:\s*$/, '').split(': ')[0]);
+  return { name, working: amount(match?.[1]), target: amount(match?.[2]) };
+}
+
+const makeDay = (key, index, title, items, text = '') => ({
+  id: `${key}-${index}`, index, name: days[index], title, items, text
+});
+const splitGroups = { 135: first(133), 215: first(213), 245: first(243) };
+const split = splitDays.map(([index, title, rows]) => {
+  const items = rows.map(([from, to, variants = [], label, loggable = true]) => {
+    const title = label ?? first(from).split(' (')[0];
+    const id = add(0, `split-${from}`, title, source(0, from, to), variants.map(row => variantFrom(row, title)));
+    exercises[id].loggable = loggable;
+    return { id, links: [], loggable, group: splitGroups[from] };
+  });
+  return makeDay('split', index, title, items);
+});
+
+// The Full body plan retains its own wording. Explicit links share history with the same lift in the split.
+const equivalents = {
+  288: [9], 289: [70], 290: [49], 291: [113], 292: [153], 293: [219, 222],
+  296: [31], 297: [76], 298: [58], 299: [107, 118], 300: [135, 139], 301: [175, 178], 302: [215, 236],
+  305: [26, 15], 306: [86], 307: [52, 58], 308: [123, 104], 309: [148], 310: [239, 182, 98],
+  311: [245, 248, 252, 256, 258, 261, 264]
+};
+const itemTitle = raw => raw.trim().replace(/^\d+\.\s*/, '');
+const full = [[0, 288, 293], [2, 296, 302], [4, 305, 311]].map(([index, from, to]) => {
+  const items = [];
+  for (let line = from; line <= to; line++) {
+    const text = source(0, line);
+    const links = (equivalents[line] ?? []).map(start => `me-split-${start}`);
+    items.push({ id: add(0, `full-${line}`, itemTitle(text), text), links, loggable: true });
+  }
+  return makeDay('full-me', index, 'Full body', items);
+});
+
+const irishkaOptions = {
+  13: ['Ягодичный мост'],
+  15: ['Вертикальная тяга', 'гравитрон'],
+  18: ['Трицепс канат', 'Трицепс гантеля'],
+  20: ['Румынская тяга'],
+  28: ['Присед смит', 'жим ногами']
+};
+const irishka = [[0, 13, 18], [2, 20, 25, 26], [4, 28, 33]].map(([index, from, to, extra]) => {
+  const items = [];
+  for (let line = from; line <= to; line++) {
+    const text = source(1, line);
+    const options = irishkaOptions[line];
+    const links = line === 30 ? ['irishka-full-13', 'irishka-full-20'] : [];
+    const id = add(1, `full-${line}`, itemTitle(text), text,
+      options?.map(name => ({ name, working: null, target: null })));
+    items.push({ id, links, linkOnly: line === 30, loggable: true });
+  }
+  return makeDay('full-irishka', index, 'Full body', items, extra ? source(1, extra) : '');
+});
+
+export const profiles = [
+  {
+    id: 'me', name: 'Мой профиль', initial: 'Я', defaultReps: 10,
+    programs: [
+      { id: 'split', name: 'Сплит', text: '', days: split },
+      { id: 'full-me', name: 'Full body', text: source(0, 279, 285), days: full }
+    ],
+    notes: [
+      { id: 'general', title: 'Общее', text: source(0, 315, 338) },
+      { id: 'nutrition', title: 'Питание', text: source(0, 340, 344) }
+    ],
+    source: notes[0]
+  },
+  {
+    id: 'irishka', name: 'Иришка', initial: 'И', defaultReps: 12,
+    programs: [{ id: 'full-irishka', name: 'Full body', text: '', days: irishka }],
+    notes: [
+      { id: 'general', title: 'Общее', text: source(1, 5, 8) },
+      { id: 'nutrition', title: 'БЖУ 🍎', text: source(1, 35, 39) }
+    ],
+    source: notes[1]
+  }
+];

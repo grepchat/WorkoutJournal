@@ -1,0 +1,245 @@
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createServer } from 'node:http';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { exercises, profiles } from './seed.mjs';
+
+const host = process.env.TRAINING_HOST ?? '127.0.0.1';
+const port = Number(process.env.TRAINING_PORT ?? 3000);
+const demo = process.env.TRAINING_DEMO === '1';
+const password = process.env.TRAINING_PASS ?? '';
+const httpsOnly = process.env.TRAINING_HTTPS === '1';
+const publicOrigin = process.env.TRAINING_ORIGIN || undefined;
+
+if (demo && host !== '127.0.0.1') throw new Error('Демо доступно только на 127.0.0.1.');
+if (!demo && password.length < 12) throw new Error('Укажи TRAINING_PASS длиной от 12 символов.');
+if (httpsOnly && (!publicOrigin || new URL(publicOrigin).origin !== publicOrigin || !publicOrigin.startsWith('https://'))) {
+  throw new Error('Укажи TRAINING_ORIGIN в формате https://example.com без завершающего слеша.');
+}
+
+const dbPath = demo ? ':memory:' : resolve(process.env.TRAINING_DB ?? 'data/training.sqlite');
+if (!demo) mkdirSync(dirname(dbPath), { recursive: true });
+const db = new DatabaseSync(dbPath);
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA busy_timeout = 5000;
+  CREATE TABLE IF NOT EXISTS sets (
+    id TEXT PRIMARY KEY, variant_id TEXT NOT NULL, weight REAL NOT NULL,
+    reps INTEGER NOT NULL, recorded_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS variant_state (
+    id TEXT PRIMARY KEY, working REAL, target REAL, revision INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS note_state (
+    id TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
+  );
+`);
+
+const allVariants = new Map(Object.values(exercises).flatMap(exercise =>
+  exercise.variants.map(variant => [variant.id, { ...variant, loggable: exercise.loggable !== false }])
+));
+const noteKeys = new Set([
+  ...Object.keys(exercises),
+  ...profiles.flatMap(profile => profile.notes.map(note => `${profile.id}-${note.id}`))
+]);
+const files = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+  ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
+  ['/icon.png', ['icon.png', 'image/png']],
+  ['/icon-512.png', ['icon-512.png', 'image/png']],
+  ['/gym.jpg', ['gym.jpg', 'image/jpeg']]
+].map(([url, [file, type]]) => [url, { type, contents: readFileSync(new URL(`public/${file}`, import.meta.url)) }]));
+
+const sessionLength = 30 * 24 * 60 * 60;
+const loginAttempts = new Map();
+const digest = value => createHash('sha256').update(value).digest();
+const passwordDigest = digest(password);
+const hashToken = token => createHmac('sha256', password).update(token).digest('hex');
+const sessionToken = request => request.headers.cookie?.match(/(?:^|;\s*)training_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+const sessionCookie = (value, age) => `training_session=${value}; Max-Age=${age}; Path=/; HttpOnly; SameSite=Strict${httpsOnly ? '; Secure' : ''}`;
+
+class RequestError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function send(response, status, data, headers = {}) {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
+  response.end(JSON.stringify(data));
+}
+
+async function readJson(request) {
+  if (request.headers['content-type']?.split(';')[0] !== 'application/json') {
+    throw new RequestError(415, 'Ожидается JSON.');
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > 65_536) {
+      request.resume();
+      throw new RequestError(413, 'Запись слишком длинная.');
+    }
+    chunks.push(chunk);
+  }
+  try {
+    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+  } catch {
+    throw new RequestError(400, 'Неверный формат записи.');
+  }
+  throw new RequestError(400, 'Ожидается объект.');
+}
+
+async function login(request, response) {
+  const ip = request.socket.remoteAddress;
+  const body = await readJson(request);
+  const now = Date.now();
+  for (const [address, record] of loginAttempts) {
+    if (record.until <= now) loginAttempts.delete(address);
+  }
+  const record = loginAttempts.get(ip) ?? { count: 0, until: now + 60_000 };
+  if (record.count >= 8) throw new RequestError(429, 'Слишком много попыток. Попробуй через минуту.');
+  const candidate = typeof body.password === 'string' ? body.password : '';
+  if (!timingSafeEqual(digest(candidate), passwordDigest)) {
+    record.count++;
+    loginAttempts.set(ip, record);
+    throw new RequestError(401, 'Неверная фраза доступа.');
+  }
+  loginAttempts.delete(ip);
+  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
+  const token = randomBytes(32).toString('hex');
+  db.prepare('INSERT INTO sessions VALUES (?, ?)').run(hashToken(token), now + sessionLength * 1_000);
+  send(response, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, sessionLength) });
+}
+
+function isSignedIn(request) {
+  if (demo) return true;
+  const token = sessionToken(request);
+  return Boolean(token && db.prepare('SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?')
+    .get(hashToken(token), Date.now()));
+}
+
+function validWeight(weight) {
+  return Number.isFinite(weight) && weight >= 0 && weight <= 2000;
+}
+
+function variantState(id) {
+  const variant = allVariants.get(id);
+  if (!variant?.loggable) throw new RequestError(404, 'Вариант упражнения не найден.');
+  return db.prepare('SELECT * FROM variant_state WHERE id = ?').get(id)
+    ?? { id, working: variant.working, target: variant.target, revision: 0 };
+}
+
+function writeVariant(previous, working, target, revision) {
+  if (revision !== previous.revision) throw new RequestError(409, 'Вес уже изменили на другом устройстве. Обнови значения и повтори действие.');
+  const state = { ...previous, working, target, revision: revision + 1 };
+  const result = db.prepare(`
+    INSERT INTO variant_state VALUES (?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET working = excluded.working, target = excluded.target, revision = excluded.revision
+    WHERE variant_state.revision = ?
+  `).run(state.id, working, target, state.revision, revision);
+  if (result.changes === 0) throw new RequestError(409, 'Вес уже изменили на другом устройстве.');
+  return state;
+}
+
+async function api(request, response, path) {
+  if (request.method === 'POST' || request.method === 'PUT') {
+    const origin = publicOrigin ?? `http://${request.headers.host}`;
+    if (request.headers.origin !== origin) throw new RequestError(403, 'Запрос должен быть отправлен из TrainingApp.');
+  }
+  if (path === '/api/login' && request.method === 'POST') return login(request, response);
+  if (!isSignedIn(request)) throw new RequestError(401, 'Войди, чтобы открыть тренировки.');
+  if (path === '/api/logout' && request.method === 'POST') {
+    const token = sessionToken(request);
+    if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
+    return send(response, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
+  }
+  if (path === '/api/state' && request.method === 'GET') {
+    return send(response, 200, {
+      profiles, exercises, demo,
+      sets: db.prepare('SELECT * FROM sets ORDER BY recorded_at DESC, rowid DESC').all(),
+      variants: db.prepare('SELECT * FROM variant_state').all(),
+      notes: db.prepare('SELECT * FROM note_state').all()
+    });
+  }
+  if (path === '/api/sets' && request.method === 'POST') {
+    const { id, variantId, weight, reps } = await readJson(request);
+    variantState(variantId);
+    if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) || !validWeight(weight)
+      || !Number.isInteger(reps) || reps < 1 || reps > 999) {
+      throw new RequestError(400, 'Укажи вес от 0 до 2000 кг и целое число повторений от 1 до 999.');
+    }
+    db.prepare('INSERT INTO sets VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING')
+      .run(id, variantId, weight, reps, new Date().toISOString());
+    const entry = db.prepare('SELECT * FROM sets WHERE id = ?').get(id);
+    if (entry.variant_id !== variantId || entry.weight !== weight || entry.reps !== reps) {
+      throw new RequestError(409, 'Этот подход уже сохранён с другими значениями.');
+    }
+    return send(response, 200, entry);
+  }
+
+  const targetMatch = path.match(/^\/api\/variants\/([\w-]+)$/);
+  if (targetMatch && request.method === 'PUT') {
+    const { target, revision } = await readJson(request);
+    if (target !== null && !validWeight(target)) throw new RequestError(400, 'Укажи цель от 0 до 2000 кг.');
+    const previous = variantState(targetMatch[1]);
+    return send(response, 200, writeVariant(previous, previous.working, target, revision));
+  }
+  const workingMatch = path.match(/^\/api\/sets\/([a-f0-9]{32})\/working$/);
+  if (workingMatch && request.method === 'PUT') {
+    const { revision } = await readJson(request);
+    const entry = db.prepare('SELECT * FROM sets WHERE id = ?').get(workingMatch[1]);
+    if (!entry) throw new RequestError(404, 'Подход не найден.');
+    const previous = variantState(entry.variant_id);
+    return send(response, 200, writeVariant(previous, entry.weight, previous.target, revision));
+  }
+  const noteMatch = path.match(/^\/api\/notes\/([\w-]+)$/);
+  if (noteMatch && request.method === 'PUT') {
+    const id = noteMatch[1];
+    if (!noteKeys.has(id)) throw new RequestError(404, 'Заметка не найдена.');
+    const { body, revision } = await readJson(request);
+    if (typeof body !== 'string' || body.length > 15_000 || !Number.isInteger(revision) || revision < 0) {
+      throw new RequestError(400, 'Заметка должна содержать не более 15 000 символов.');
+    }
+    const previous = db.prepare('SELECT revision FROM note_state WHERE id = ?').get(id)?.revision ?? 0;
+    const conflict = new RequestError(409, 'Заметку уже изменили. Твой текст сохранён в поле. Сравни его с последней версией.');
+    if (revision !== previous) throw conflict;
+    const result = db.prepare(`
+      INSERT INTO note_state VALUES (?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET body = excluded.body, revision = excluded.revision
+      WHERE note_state.revision = ?
+    `).run(id, body, revision + 1, revision);
+    if (!result.changes) throw conflict;
+    return send(response, 200, { id, body, revision: revision + 1 });
+  }
+  throw new RequestError(404, 'Запрос не найден.');
+}
+
+createServer(async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  response.setHeader('X-Content-Type-Options', 'nosniff');
+  response.setHeader('Referrer-Policy', 'no-referrer');
+  response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'");
+  try {
+    const path = new URL(request.url, 'http://localhost').pathname;
+    if (path.startsWith('/api/')) return await api(request, response, path);
+    const asset = files.get(path);
+    if (!asset || !['GET', 'HEAD'].includes(request.method)) throw new RequestError(404, 'Страница не найдена.');
+    response.writeHead(200, { 'Content-Type': asset.type });
+    response.end(request.method === 'GET' ? asset.contents : undefined);
+  } catch (error) {
+    if (!(error instanceof RequestError)) console.error(error);
+    send(response, error.status ?? 500, { error: error.status ? error.message : 'Ошибка сервера. Попробуй ещё раз.' });
+  }
+}).listen(port, host, function () {
+  console.log(`TrainingApp: http://${host}:${this.address().port}${demo ? ' (демо)' : ''}`);
+});
