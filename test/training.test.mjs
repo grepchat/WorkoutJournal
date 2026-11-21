@@ -28,6 +28,18 @@ test('импорт сохраняет оригиналы, варианты и д
   assert.equal(exercises['me-split-261'].loggable, false);
   assert.match(exercises['me-split-261'].text, /1,5м мин \+ 2 мин/);
   assert.deepEqual(profiles[0].programs[1].days[0].items[4].links, ['me-split-153']);
+  assert.deepEqual(profiles[0].programs[0].days.map(day => day.items
+    .filter(item => item.group).map(item => [item.id, item.group])), [
+    [['me-split-9', 'Грудь'], ['me-split-46', 'Трицепс']],
+    [['me-split-67', 'Спина'], ['me-split-104', 'Бицепс'], ['me-split-135', 'Предплечья']],
+    [['me-split-148', 'Ноги'], ['me-split-215', 'Плечи'], ['me-split-245', 'Пресс'], ['me-split-268', 'Шея']],
+    []
+  ]);
+  assert.equal(exercises['me-split-31'].title, 'Сведение рук в тренажёре («бабочка»)');
+  assert.equal(exercises['me-split-156'].title, 'Гакк-приседания');
+  assert.equal(exercises['me-full-289'].title, exercises['me-split-70'].title);
+  assert.equal(exercises['me-full-292'].title, exercises['me-split-153'].title);
+  assert.match(exercises['me-split-153'].text, /^телега на ноги /);
 });
 
 const me = { login: 'owner', password: 'a1t' };
