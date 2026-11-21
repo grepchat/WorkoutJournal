@@ -38,6 +38,7 @@ let requestInProgress = false;
 let refreshing = false;
 let noticeTimer;
 let stateGeneration = 0;
+let accessKey;
 
 const profile = () => data.profiles.find(person => person.id === activeProfile) ?? data.profiles[0];
 const program = () => profile().programs.find(plan => plan.id === activeProgram) ?? profile().programs[0];
@@ -74,29 +75,46 @@ function message(text) {
   if (text) noticeTimer = setTimeout(() => { notice.textContent = ''; }, 4200);
 }
 
-function showLogin() {
+function showLogin(warning = '') {
   data = undefined;
   if (dialog.open) dialog.close();
   app.innerHTML = `<main class="login-grid"><section class="login-panel">
     ${brand()}
     <div class="login-copy"><span class="icon-box">${icon('lock')}</span><h1>Журнал тренировок</h1>
-    <p>Войди, чтобы открыть оба профиля и синхронизировать тренировки.</p></div>
+    <p>Открой ссылку доступа к TrainingApp, чтобы увидеть оба профиля.</p></div>
+    ${warning ? `<p class="form-error" role="status">${e(warning)}</p>` : ''}
+    <details><summary>Ввести ключ вручную</summary>
     <form data-form="login" class="stack">
-      <label for="pass">Фраза доступа</label><input type="password" name="password" id="pass" required autocomplete="current-password">
+      <label for="pass">Ключ доступа</label><input type="password" name="password" id="pass" required autocomplete="current-password">
       <button class="button primary">Войти</button><p class="form-error" aria-live="polite"></p>
-    </form>
+    </form></details>
   </section></main>`;
 }
 
 async function start() {
   try {
+    if (accessKey) {
+      await api('login', 'POST', { password: accessKey });
+      accessKey = undefined;
+    }
     data = await api('state');
     selectDefaults();
     render();
   } catch (error) {
-    if (error.status === 401) return showLogin();
+    if (error.status === 401) {
+      const warning = accessKey ? 'Ссылка доступа не подошла. Открой актуальную ссылку.' : '';
+      accessKey = undefined;
+      return showLogin(warning);
+    }
     app.innerHTML = `<main class="loading"><p>Не удалось подключиться к TrainingApp.</p><button class="button secondary" data-action="retry">Повторить</button></main>`;
   }
+}
+
+function readAccessLink() {
+  if (!window.location.hash.startsWith('#access=')) return false;
+  accessKey = new URLSearchParams(window.location.hash.slice(1)).get('access');
+  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+  return true;
 }
 
 function brand() {
@@ -539,5 +557,7 @@ async function refresh() {
 
 document.addEventListener('visibilitychange', refresh);
 window.addEventListener('online', refresh);
+window.addEventListener('hashchange', () => { if (readAccessLink()) start(); });
 setInterval(refresh, 12_000);
+readAccessLink();
 start();
