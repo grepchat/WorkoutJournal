@@ -87,9 +87,9 @@ select {
 .day-tabs button { border: 1px solid #373b35; background: #222522; border-radius: 10px; color: #e3e5dd; min-height: 45px; font-weight: 700; padding: 0; }
 .day-tabs button:disabled { border-color: #2a2c2b; background: #181a1a; color: #6d716b; }
 .day-tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
-.exercise-head { padding-bottom: 12px; flex-wrap: wrap; }
+.exercise-head { padding-bottom: 12px; }
 .exercise-actions, .workout-edit-actions { display: flex; gap: 6px; }
-.exercise-actions { flex-wrap: wrap; }
+.exercise-actions { flex-wrap: wrap; margin-top: 12px; }
 .add-exercise { font-size: .875rem; }
 .add-exercise svg { width: 17px; height: 17px; }
 .workout-edit-list { display: grid; gap: 7px; list-style: none; padding: 0; }

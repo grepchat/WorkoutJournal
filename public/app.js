@@ -185,15 +185,14 @@ function workoutPage() {
         const option = plan.days.find(entry => entry.index === index);
         return `<button data-action="day" data-value="${option?.id ?? ''}" ${option ? `aria-label="${option.name}" aria-pressed="${option.id === workout.id}"` : 'disabled'}>${name}</button>`;
       }).join('')}</div>`}
-      <div class="section-head exercise-head"><h2>Упражнения</h2>
-        <div class="exercise-actions">
-          ${workout.items.length || workout.removedItems.length ? `<button class="button secondary add-exercise" data-action="edit-workout">${icon('edit')} Редактировать список</button>` : ''}
-          <button class="button secondary add-exercise" data-action="add-exercise">${icon('plus')} Добавить упражнение</button>
-        </div>
-      </div>
+      <div class="section-head exercise-head"><h2>Упражнения</h2></div>
       ${!workout.items.length ? '<p class="muted">В списке пока нет упражнений.</p>'
         : plan.singleWorkout ? fullBodyList(workout) : `<div class="exercise-list">${workout.items.map(item =>
         `${item.group ? `<h3 class="muscle-group">${e(item.group)}</h3>` : ''}${exerciseRow(item)}`).join('')}</div>`}
+      <div class="exercise-actions">
+        ${workout.items.length || workout.removedItems.length ? `<button class="button secondary add-exercise" data-action="edit-workout">${icon('edit')} Редактировать список</button>` : ''}
+        <button class="button secondary add-exercise" data-action="add-exercise">${icon('plus')} Добавить упражнение</button>
+      </div>
       ${workout.text ? `<div class="extra-note">${e(workout.text)}</div>` : ''}
       ${plan.text ? `<details class="extra-note"><summary>О программе</summary><p class="note-text">${e(plan.text)}</p></details>` : ''}
     </section>
