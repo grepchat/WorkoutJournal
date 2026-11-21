@@ -30,8 +30,8 @@ test('импорт сохраняет оригиналы, варианты и д
   assert.deepEqual(profiles[0].programs[1].days[0].items[4].links, ['me-split-153']);
 });
 
-const me = { login: 'owner', password: 'owner-test-only-password' };
-const irishka = { login: 'irishka', password: 'irishka-test-only-password' };
+const me = { login: 'owner', password: 'a1t' };
+const irishka = { login: 'irishka', password: 'b2s' };
 
 async function serve(db) {
   const child = spawn(process.execPath, ['server.mjs'], {

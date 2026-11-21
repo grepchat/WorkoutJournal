@@ -27,8 +27,8 @@ function configureAccounts() {
   if (logins.some(login => !/^[a-z0-9][a-z0-9._-]{1,47}$/.test(login)) || logins[0] === logins[1]) {
     throw new Error('Укажи два разных логина. Допустимы 2–48 латинских букв, цифр, точек, дефисов и знаков подчёркивания.');
   }
-  if (passwords.some(password => !password || password.length < 12) || passwords[0] === passwords[1]) {
-    throw new Error('Укажи два разных пароля от 12 символов в TRAINING_ME_PASSWORD и TRAINING_IRISHKA_PASSWORD.');
+  if (passwords.some(password => Array.from(password ?? '').length < 3) || passwords[0] === passwords[1]) {
+    throw new Error('Укажи два разных пароля от 3 символов в TRAINING_ME_PASSWORD и TRAINING_IRISHKA_PASSWORD.');
   }
   return ['me', 'irishka'].map((profileId, index) => ({
     profileId, login: logins[index], credential: credential(logins[index], passwords[index])
