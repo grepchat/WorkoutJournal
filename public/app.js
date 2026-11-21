@@ -3,6 +3,7 @@ import { bestPerDay, progressChart } from './progress.js';
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#detail');
 const notice = document.querySelector('#notice');
+const bottomNavigation = window.matchMedia('(max-width: 690px)');
 const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const numbers = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
 const dateLabel = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -112,7 +113,10 @@ function brand() {
 }
 
 function nav() {
-  const tabs = [['workout', 'Тренировки', 'calendar'], ['history', 'Журнал', 'history'], ['notes', 'Заметки', 'notes']];
+  const workouts = ['workout', 'Тренировки', 'calendar'];
+  const history = ['history', 'Журнал', 'history'];
+  const notes = ['notes', 'Заметки', 'notes'];
+  const tabs = bottomNavigation.matches ? [history, workouts, notes] : [workouts, history, notes];
   return `<nav class="nav" aria-label="Разделы">${tabs.map(([id, text, glyph]) =>
     `<button data-action="page" data-value="${id}" ${page === id ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${text}</span></button>`
   ).join('')}</nav>`;
@@ -817,5 +821,12 @@ async function refresh() {
 
 document.addEventListener('visibilitychange', refresh);
 window.addEventListener('online', refresh);
+bottomNavigation.addEventListener('change', () => {
+  const menu = app.querySelector('.nav');
+  if (!menu) return;
+  const focused = menu.contains(document.activeElement) ? document.activeElement.dataset.value : undefined;
+  menu.outerHTML = nav();
+  if (focused) app.querySelector(`.nav [data-value="${focused}"]`)?.focus({ preventScroll: true });
+});
 setInterval(refresh, 12_000);
 start();
