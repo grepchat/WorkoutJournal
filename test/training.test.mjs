@@ -183,7 +183,41 @@ test('два аккаунта ведут оба профиля и открыва
     const fullBody = created.body.profiles[0].programs[1].days[0].items;
     assert.equal(fullBody[fullBody.findIndex(item => item.group === 'Спина') - 1].id, customId);
     assert.equal((await first(`notes/${customId}`, 'PUT', { body: 'Исправленная подсказка', revision: 0 })).status, 200);
-    assert.equal((await first('sets', 'POST', { id: '1'.repeat(32), variantId: customVariant, weight: 45, reps: 10 })).status, 200);
+    const customSet = { id: '1'.repeat(32), variantId: customVariant, weight: 45, reps: 7 };
+    assert.equal((await first('sets', 'POST', customSet)).status, 200);
+    assert.equal((await first(`sets/${customSet.id}/working`, 'PUT', { revision: 0 })).body.working, 45);
+
+    const ownerFull = state => state.profiles[0].programs[1].days[0];
+    const ownerMonday = state => state.profiles[0].programs[0].days[0];
+    const fullBefore = ownerFull(created.body);
+    const fullIds = fullBefore.items.map(item => item.id);
+    const [hammer, bench] = fullIds;
+    const arrangedIds = [bench, hammer, ...fullIds.slice(2).filter(id => id !== customId)];
+    const writeLayout = (request, day, ids, original = day.items.map(item => item.id)) => request(
+      `days/${day.id}/exercises`, 'PUT', { revision: day.arrangementRevision, original, ids }
+    );
+    const arrange = await writeLayout(first, fullBefore, arrangedIds);
+    assert.equal(arrange.status, 200);
+    assert.deepEqual(ownerFull(arrange.body).items.map(item => item.id), arrangedIds);
+    assert.equal(ownerFull(arrange.body).items[0].group, 'Грудь');
+    assert.deepEqual(ownerFull(arrange.body).removedItems, [{ id: customId, group: 'Грудь' }]);
+    assert.equal(ownerMonday(arrange.body).items[0].id, hammer);
+    assert.equal((await writeLayout(first, fullBefore, arrangedIds)).status, 200);
+    assert.equal((await writeLayout(second, fullBefore, fullIds)).status, 409);
+    const fullAfter = ownerFull((await second('state')).body);
+    assert.deepEqual(fullAfter.items.map(item => item.id), arrangedIds);
+    assert.equal((await writeLayout(second, fullAfter, [...arrangedIds, 'irishka-full-13'])).status, 400);
+    assert.equal((await writeLayout(second, fullAfter, [...arrangedIds, arrangedIds[0]])).status, 400);
+
+    const irishkaWednesday = state => state.profiles[1].programs[0].days[1];
+    const wednesday = irishkaWednesday(arrange.body);
+    const removedDay = await writeLayout(second, wednesday, []);
+    assert.equal(removedDay.status, 200);
+    assert.deepEqual(irishkaWednesday(removedDay.body).items, []);
+    assert.deepEqual(irishkaWednesday(removedDay.body).removedItems.map(item => item.id), wednesday.items.map(item => item.id));
+    const addedToEmpty = await first(`days/${wednesday.id}/exercises`, 'POST', { id: '4'.repeat(32), title: 'Новое упражнение' });
+    assert.equal(addedToEmpty.status, 200);
+    assert.deepEqual(irishkaWednesday(addedToEmpty.body).items.map(item => item.id), [addedToEmpty.body.exerciseId]);
 
     assert.equal((await second('logout', 'POST')).status, 200);
     assert.equal((await second('state')).status, 401);
@@ -204,13 +238,20 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal(after.exercises[customId].variants[0].target, 50);
     const full = after.profiles[0].programs[1].days[0];
     assert.equal(full.items.filter(item => item.id === 'me-split-9').length, 1);
+    assert.deepEqual(full.items.map(item => item.id), arrangedIds);
+    assert.deepEqual(full.removedItems, [{ id: customId, group: 'Грудь' }]);
+    assert.equal(after.variants.find(row => row.id === customVariant).working, 45);
+    const restored = await writeLayout(restarted, full, [...arrangedIds.slice(0, 2), customId, ...arrangedIds.slice(2)]);
+    assert.equal(restored.status, 200);
+    assert.equal(ownerFull(restored.body).items[2].id, customId);
+    assert.deepEqual(ownerFull(restored.body).removedItems, []);
     const former = full.items.slice(full.items.findIndex(item => item.group === 'Из прежних дней'));
     assert.deepEqual(former.map(item => item.id), ['me-full-291', 'me-full-311', formerCustomId]);
     assert.deepEqual(former[0].links, []);
     assert.equal(after.exercises[formerCustomId].text, 'Старая техника');
     assert.ok(after.sets.some(set => set.id === formerFullSet.id && set.variant_id === formerFullSet.variantId));
     assert.ok(after.exercises['me-split-9'].variants.some(variant => variant.id === previousSet.variantId));
-    assert.ok(after.sets.some(set => set.variant_id === customVariant && set.weight === 45 && set.reps === 10));
+    assert.ok(after.sets.some(set => set.variant_id === customVariant && set.weight === customSet.weight && set.reps === customSet.reps));
   } finally {
     if (server) await server.stop();
     await rm(folder, { recursive: true, force: true });

@@ -73,6 +73,9 @@ db.exec(`
     id TEXT PRIMARY KEY, day_id TEXT NOT NULL, exercise_id TEXT NOT NULL, muscle_group TEXT,
     UNIQUE (day_id, exercise_id)
   );
+  CREATE TABLE IF NOT EXISTS day_arrangements (
+    day_id TEXT PRIMARY KEY, ordering TEXT NOT NULL, removed TEXT NOT NULL, revision INTEGER NOT NULL
+  );
 `);
 
 const workoutDays = new Map(profiles.flatMap(profile => profile.programs.flatMap(program =>
@@ -205,13 +208,45 @@ function formerFullBodyExercises(items, additions) {
     ...additions.filter(row => formerFullBodyIds.has(row.day_id)).map(row => row.exercise_id)
   ]);
   for (const item of items) ids.delete(item.id);
-  return [...ids].map((id, index) => {
+  return [...ids].map(id => {
     const item = placedExercise(id);
     // On a retained card, open its original record and its own sets.
     if (id.startsWith('me-full-')) item.links = [];
-    if (index === 0) item.group = 'Из прежних дней';
     return item;
   });
+}
+
+const dayAdditions = () => db.prepare('SELECT * FROM day_exercises ORDER BY rowid').all();
+const additionGroups = day => day.groups ?? day.items.flatMap(item => item.group ? [item.group] : []);
+
+function arrangedDay(day, additions) {
+  const saved = db.prepare('SELECT * FROM day_arrangements WHERE day_id = ?').get(day.id);
+  const ordering = new Map(JSON.parse(saved?.ordering ?? '[]').map((id, index) => [id, index]));
+  const removed = new Set(JSON.parse(saved?.removed ?? '[]'));
+  const groups = new Map(additionGroups(day).map(group => [group, []]));
+  if (!groups.size) groups.set(null, []);
+  let group = null;
+  for (const item of day.items) {
+    group = item.group ?? group;
+    groups.get(group).push(item);
+  }
+  for (const row of additions) {
+    if (row.day_id === day.id) groups.get(row.muscle_group)?.push(placedExercise(row.exercise_id));
+  }
+  if (day.id === fullBodyWorkout.id) {
+    const former = formerFullBodyExercises([...groups.values()].flat(), additions);
+    if (former.length) groups.set('Из прежних дней', former);
+  }
+
+  const items = [];
+  const removedItems = [];
+  for (const [name, entries] of groups) {
+    const visible = entries.filter(item => !removed.has(item.id));
+    visible.sort((a, b) => (ordering.get(a.id) ?? ordering.size) - (ordering.get(b.id) ?? ordering.size));
+    items.push(...visible.map((item, index) => ({ ...item, group: index === 0 ? name ?? undefined : undefined })));
+    removedItems.push(...entries.filter(item => removed.has(item.id)).map(item => ({ id: item.id, group: name })));
+  }
+  return { ...day, groups: additionGroups(day), items, removedItems, arrangementRevision: saved?.revision ?? 0 };
 }
 
 function workoutData() {
@@ -219,30 +254,45 @@ function workoutData() {
   for (const { id, title, technique, target } of db.prepare('SELECT * FROM custom_exercises').all()) {
     catalog[id] = { id, title, text: technique, variants: [{ id: `${id}-1`, name: title, working: null, target }] };
   }
-  const additions = db.prepare('SELECT * FROM day_exercises ORDER BY rowid').all();
+  const additions = dayAdditions();
   const plans = profiles.map(profile => ({ ...profile, programs: profile.programs.map(program => ({
-    ...program, days: program.days.map(day => {
-      const groups = new Map();
-      for (const row of additions.filter(entry => entry.day_id === day.id)) {
-        if (!groups.has(row.muscle_group)) groups.set(row.muscle_group, []);
-        groups.get(row.muscle_group).push(placedExercise(row.exercise_id));
-      }
-      if (!groups.size && day.id !== fullBodyWorkout.id) return day;
-      let group = null;
-      const items = [];
-      for (const item of day.items) {
-        if (item.group) {
-          items.push(...(groups.get(group) ?? []));
-          group = item.group;
-        }
-        items.push(item);
-      }
-      items.push(...(groups.get(group) ?? []));
-      if (day.id === fullBodyWorkout.id) items.push(...formerFullBodyExercises(items, additions));
-      return { ...day, items };
-    })
+    ...program, days: program.days.map(day => arrangedDay(day, additions))
   })) }));
   return { profiles: plans, exercises: catalog };
+}
+
+function saveArrangement(dayId, { revision, original, ids }) {
+  const workout = workoutDays.get(dayId);
+  if (!workout) throw new RequestError(404, 'Тренировочный день не найден.');
+  if (!Number.isInteger(revision) || revision < 0 || !Array.isArray(original)
+    || !Array.isArray(ids) || new Set(ids).size !== ids.length) {
+    throw new RequestError(400, 'Проверь список упражнений.');
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const current = arrangedDay(workout.day, dayAdditions());
+    const currentIds = current.items.map(item => item.id);
+    if (JSON.stringify(ids) !== JSON.stringify(currentIds)) {
+      if (revision !== current.arrangementRevision || JSON.stringify(original) !== JSON.stringify(currentIds)) {
+        throw new RequestError(409, 'Список обновился на другом устройстве. Открой редактор заново.');
+      }
+      const available = new Set([...currentIds, ...current.removedItems.map(item => item.id)]);
+      if (ids.some(id => !available.has(id))) throw new RequestError(400, 'Упражнение отсутствует в этом списке.');
+      const selected = new Set(ids);
+      const removed = [...available].filter(id => !selected.has(id));
+      db.prepare(`
+        INSERT INTO day_arrangements VALUES (?, ?, ?, ?)
+        ON CONFLICT(day_id) DO UPDATE SET ordering = excluded.ordering,
+          removed = excluded.removed, revision = excluded.revision
+      `).run(dayId, JSON.stringify(ids), JSON.stringify(removed), revision + 1);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  return workoutData();
 }
 
 function addExercise(dayId, body) {
@@ -251,7 +301,7 @@ function addExercise(dayId, body) {
   const { day, profileId } = workout;
   const { id, group = null, technique = '', target = null } = body;
   if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) throw new RequestError(400, 'Не удалось сохранить упражнение.');
-  const groups = day.groups ?? day.items.flatMap(item => item.group ? [item.group] : []);
+  const groups = additionGroups(day);
   if (groups.length ? !groups.includes(group) : group !== null) throw new RequestError(400, 'Выбери группу упражнений для этого дня.');
 
   const creating = body.exerciseId === undefined;
@@ -276,10 +326,17 @@ function addExercise(dayId, body) {
         throw new RequestError(409, 'Это добавление уже сохранено с другими данными.');
       }
     } else {
-      const added = db.prepare('SELECT 1 FROM day_exercises WHERE day_id = ? AND exercise_id = ?').get(dayId, exerciseId);
-      if (added || day.items.some(item => item.id === exerciseId)) throw new RequestError(409, 'Это упражнение уже есть в выбранном дне.');
+      const current = arrangedDay(day, dayAdditions());
+      if (current.removedItems.some(item => item.id === exerciseId)) {
+        throw new RequestError(409, 'Верни это упражнение через редактор списка.');
+      }
+      if (current.items.some(item => item.id === exerciseId)) throw new RequestError(409, 'Это упражнение уже есть в выбранном дне.');
       if (creating) db.prepare('INSERT INTO custom_exercises VALUES (?, ?, ?, ?)').run(exerciseId, title, technique, target);
       db.prepare('INSERT INTO day_exercises VALUES (?, ?, ?, ?)').run(id, dayId, exerciseId, group);
+      db.prepare(`
+        INSERT INTO day_arrangements VALUES (?, '[]', '[]', 1)
+        ON CONFLICT(day_id) DO UPDATE SET revision = day_arrangements.revision + 1
+      `).run(dayId);
     }
     db.exec('COMMIT');
   } catch (error) {
@@ -334,8 +391,9 @@ async function api(request, response, path) {
     });
   }
   const dayMatch = path.match(/^\/api\/days\/([\w-]+)\/exercises$/);
-  if (dayMatch && request.method === 'POST') {
-    return send(response, 200, addExercise(dayMatch[1], await readJson(request)));
+  if (dayMatch) {
+    if (request.method === 'POST') return send(response, 200, addExercise(dayMatch[1], await readJson(request)));
+    if (request.method === 'PUT') return send(response, 200, saveArrangement(dayMatch[1], await readJson(request)));
   }
   if (path === '/api/sets' && request.method === 'POST') {
     const { id, variantId, weight, reps } = await readJson(request);

@@ -14,6 +14,7 @@ const iconPaths = {
   notes: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6m-12 4h8m-8 4h8"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
+  up: '<path d="m6 15 6-6 6 6"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   edit: '<path d="m15 5 4 4m-14 9 1-4L16 4a2.8 2.8 0 0 1 4 4L10 18l-5 1z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -185,8 +186,13 @@ function workoutPage() {
         return `<button data-action="day" data-value="${option?.id ?? ''}" ${option ? `aria-label="${option.name}" aria-pressed="${option.id === workout.id}"` : 'disabled'}>${name}</button>`;
       }).join('')}</div>`}
       <div class="section-head exercise-head"><h2>Упражнения</h2>
-        <button class="button secondary add-exercise" data-action="add-exercise">${icon('plus')} Добавить упражнение</button></div>
-      ${plan.singleWorkout ? fullBodyList(workout) : `<div class="exercise-list">${workout.items.map(item =>
+        <div class="exercise-actions">
+          ${workout.items.length || workout.removedItems.length ? `<button class="button secondary add-exercise" data-action="edit-workout">${icon('edit')} Редактировать список</button>` : ''}
+          <button class="button secondary add-exercise" data-action="add-exercise">${icon('plus')} Добавить упражнение</button>
+        </div>
+      </div>
+      ${!workout.items.length ? '<p class="muted">В списке пока нет упражнений.</p>'
+        : plan.singleWorkout ? fullBodyList(workout) : `<div class="exercise-list">${workout.items.map(item =>
         `${item.group ? `<h3 class="muscle-group">${e(item.group)}</h3>` : ''}${exerciseRow(item)}`).join('')}</div>`}
       ${workout.text ? `<div class="extra-note">${e(workout.text)}</div>` : ''}
       ${plan.text ? `<details class="extra-note"><summary>О программе</summary><p class="note-text">${e(plan.text)}</p></details>` : ''}
@@ -301,7 +307,7 @@ function exerciseOption(exercise, nameCounts) {
 
 function programExercises(query = '') {
   const available = new Set(profile().programs.flatMap(plan => plan.days.flatMap(day => day.items.map(item => item.id))));
-  for (const item of day().items) available.delete(item.id);
+  for (const item of [...day().items, ...day().removedItems]) available.delete(item.id);
   const search = query.trim().toLocaleLowerCase('ru-RU');
   const catalog = [...available].map(id => data.exercises[id]);
   const nameCounts = new Map();
@@ -325,7 +331,7 @@ function openAddExercise() {
 function renderAddExercise() {
   const { mode, draft } = detail;
   const workout = day();
-  const groups = workout.groups ?? workout.items.flatMap(item => item.group ? [item.group] : []);
+  const { groups } = workout;
   const catalog = mode === 'existing' ? programExercises(draft.query) : [];
   dialog.innerHTML = `${dialogHeader('Добавить упражнение', `${profile().name} · ${day().name}`)}
     <div class="dialog-body">
@@ -345,6 +351,73 @@ function renderAddExercise() {
         <p class="form-error" aria-live="polite"></p>
       </form>
     </div>`;
+}
+
+function openWorkoutEditor() {
+  const workout = day();
+  const groups = new Map(workout.groups.map(name => [name, { name, ids: [], removed: [] }]));
+  if (!groups.size) groups.set(null, { name: null, ids: [], removed: [] });
+  let group = null;
+  for (const item of workout.items) {
+    group = item.group ?? group;
+    if (!groups.has(group)) groups.set(group, { name: group, ids: [], removed: [] });
+    groups.get(group).ids.push(item.id);
+  }
+  for (const item of workout.removedItems) {
+    if (!groups.has(item.group)) groups.set(item.group, { name: item.group, ids: [], removed: [] });
+    groups.get(item.group).removed.push(item.id);
+  }
+  const sections = [...groups.values()].filter(section => section.ids.length || section.removed.length);
+  detail = { workoutEditor: { sections, index: 0, original: workout.items.map(item => item.id),
+    revision: workout.arrangementRevision, dayId: workout.id } };
+  renderDetail();
+  dialog.showModal();
+}
+
+function renderWorkoutEditor() {
+  const { sections, index, original } = detail.workoutEditor;
+  const { ids, removed } = sections[index];
+  const changed = JSON.stringify(sections.flatMap(section => section.ids)) !== JSON.stringify(original);
+  dialog.innerHTML = `${dialogHeader('Редактировать список', `${profile().name} · ${day().name}`)}
+    <div class="dialog-body">
+      <form data-form="workout-layout" class="stack">
+        <button type="submit" class="button primary" ${changed ? '' : 'disabled'}>Сохранить список</button>
+        <p class="form-error" aria-live="polite"></p>
+        ${sections.length > 1 ? `<label class="select-label">Группа мышц<select id="edit-workout-group">
+          ${sections.map(({ name }, position) => `<option value="${position}" ${position === index ? 'selected' : ''}>${e(name)}</option>`).join('')}
+        </select></label>` : ''}
+        <ul class="workout-edit-list">${ids.map((id, position) => {
+          const title = e(data.exercises[id].title);
+          return `<li><strong>${title}</strong><div class="workout-edit-actions">
+            <button type="button" class="icon-button" data-action="move-up" data-value="${id}" aria-label="Выше: ${title}" ${position === 0 ? 'disabled' : ''}>${icon('up')}</button>
+            <button type="button" class="icon-button" data-action="move-down" data-value="${id}" aria-label="Ниже: ${title}" ${position === ids.length - 1 ? 'disabled' : ''}>${icon('down')}</button>
+            <button type="button" class="icon-button" data-action="hide-exercise" data-value="${id}" aria-label="Убрать из списка: ${title}">${icon('close')}</button>
+          </div></li>`;
+        }).join('')}</ul>
+        ${removed.length ? `<h3 class="muscle-group">Убраны из списка</h3><ul class="workout-edit-list">${removed.map(id =>
+          `<li><strong>${e(data.exercises[id].title)}</strong><button type="button" class="button secondary" data-action="restore-exercise" data-value="${id}">Вернуть</button></li>`).join('')}</ul>` : ''}
+      </form>
+    </div>`;
+}
+
+function changeWorkoutDraft(action, id) {
+  const editor = detail.workoutEditor;
+  const { ids, removed } = editor.sections[editor.index];
+  const index = ids.indexOf(id);
+  if (action === 'hide-exercise') {
+    removed.push(...ids.splice(index, 1));
+  } else if (action === 'restore-exercise') {
+    ids.push(...removed.splice(removed.indexOf(id), 1));
+  } else {
+    const next = index + (action === 'move-up' ? -1 : 1);
+    [ids[index], ids[next]] = [ids[next], ids[index]];
+  }
+  const scroll = dialog.scrollTop;
+  renderDetail();
+  const focusId = action === 'hide-exercise' ? ids[index] ?? ids.at(-1) ?? id : id;
+  const buttons = [...dialog.querySelectorAll(`[data-value="${focusId}"]:not(:disabled)`)];
+  (buttons.find(button => button.dataset.action === action) ?? buttons[0])?.focus({ preventScroll: true });
+  dialog.scrollTop = scroll;
 }
 
 function notesPage() {
@@ -376,6 +449,7 @@ function openNote(note) {
 }
 
 function renderDetail() {
+  if (detail.workoutEditor) return renderWorkoutEditor();
   if (detail.adding) return renderAddExercise();
   if (detail.note) {
     dialog.innerHTML = `${dialogHeader(detail.title, 'Заметки профиля')}
@@ -508,6 +582,18 @@ document.addEventListener('submit', async event => {
         message('Упражнение добавлено.');
         break;
       }
+      case 'workout-layout': {
+        const { dayId, revision, original, sections } = detail.workoutEditor;
+        const ids = sections.flatMap(section => section.ids);
+        const result = await api(`days/${dayId}/exercises`, 'PUT', { revision, original, ids });
+        data.profiles = result.profiles;
+        data.exercises = result.exercises;
+        dialog.close();
+        render();
+        app.querySelector('[data-action="edit-workout"]')?.focus({ preventScroll: true });
+        message('Список упражнений сохранён.');
+        break;
+      }
       case 'set': {
         const weight = decimal(fields.weight);
         const reps = decimal(fields.reps);
@@ -627,6 +713,11 @@ document.addEventListener('click', async event => {
     case 'program': remember(`program:${profile().id}`, value); selectDefaults(); render(); break;
     case 'day': activeDay = value; remember(`day:${program().id}`, value); render(); break;
     case 'add-exercise': openAddExercise(); break;
+    case 'edit-workout': openWorkoutEditor(); break;
+    case 'move-up':
+    case 'move-down':
+    case 'hide-exercise':
+    case 'restore-exercise': changeWorkoutDraft(action, value); break;
     case 'add-mode':
       Object.assign(detail.draft, Object.fromEntries(new FormData(dialog.querySelector('[data-form="exercise"]'))));
       detail.mode = value;
@@ -662,6 +753,11 @@ document.addEventListener('toggle', event => {
 
 document.addEventListener('change', event => {
   if (requestInProgress) return;
+  if (event.target.id === 'edit-workout-group') {
+    detail.workoutEditor.index = Number(event.target.value);
+    renderDetail();
+    dialog.querySelector('#edit-workout-group').focus();
+  }
   if (event.target.id === 'profile') {
     activeProfile = event.target.value;
     remember('profile', activeProfile);

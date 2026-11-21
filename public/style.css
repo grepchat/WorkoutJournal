@@ -88,8 +88,15 @@ select {
 .day-tabs button:disabled { border-color: #2a2c2b; background: #181a1a; color: #6d716b; }
 .day-tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .exercise-head { padding-bottom: 12px; flex-wrap: wrap; }
+.exercise-actions, .workout-edit-actions { display: flex; gap: 6px; }
+.exercise-actions { flex-wrap: wrap; }
 .add-exercise { font-size: .875rem; }
 .add-exercise svg { width: 17px; height: 17px; }
+.workout-edit-list { display: grid; gap: 7px; list-style: none; padding: 0; }
+.workout-edit-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.workout-edit-list strong { overflow-wrap: anywhere; }
+.workout-edit-list strong::first-letter { text-transform: uppercase; }
+.workout-edit-actions .icon-button:disabled { opacity: .4; }
 .exercise-list { display: grid; gap: 7px; }
 .single-workout .exercise-head { margin-top: 18px; }
 .workout-groups { display: grid; gap: 8px; }
