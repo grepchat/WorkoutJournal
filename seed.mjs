@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { irishkaTechnique, saturdayMobility } from './technique.mjs';
 
 const notes = ['TrainingApp_1.txt', 'Training_app2.txt'].map(file =>
   readFileSync(new URL(file, import.meta.url), 'utf8')
@@ -67,7 +68,7 @@ const makeDay = (key, index, title, items, text = '') => ({
 const splitGroups = {
   9: 'Грудь', 46: 'Трицепс',
   67: 'Спина', 104: 'Бицепс', 135: 'Предплечья',
-  148: 'Ноги', 215: 'Плечи', 245: 'Пресс', 268: 'Шея'
+  148: 'Ноги', 215: 'Плечи', 245: 'Пресс', 268: 'Шея', 272: 'Кардио'
 };
 const split = splitDays.map(([index, title, rows]) => {
   const items = rows.map(([from, to, variants = [], label, loggable = true]) => {
@@ -76,6 +77,13 @@ const split = splitDays.map(([index, title, rows]) => {
     exercises[id].loggable = loggable;
     return { id, links: [], loggable, group: splitGroups[from] };
   });
+  if (index === 5) {
+    for (const [position, [key, title, text]] of saturdayMobility.entries()) {
+      const id = add(0, `mobility-${key}`, title, text);
+      exercises[id].loggable = false;
+      items.push({ id, links: [], loggable: false, group: position === 0 ? 'Поясница и тазобедренные' : undefined });
+    }
+  }
   return makeDay('split', index, title, items);
 });
 
@@ -150,6 +158,10 @@ const irishka = [[0, 13, 18], [2, 20, 25, 26], [4, 28, 33]].map(([index, from, t
     }
     const links = line === 30 ? ['irishka-full-13', 'irishka-full-20'] : [];
     const id = add(1, `full-${line}`, irishkaTitles[line] ?? itemTitle(text), text, variants);
+    for (const variant of exercises[id].variants) {
+      const guides = irishkaTechnique[variant.id];
+      if (guides) variant.guides = guides;
+    }
     items.push({ id, links, linkOnly: line === 30, loggable: true });
   }
   return makeDay('full-irishka', index, 'Full body', items, extra ? source(1, extra) : '');

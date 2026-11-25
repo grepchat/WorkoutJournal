@@ -18,7 +18,7 @@ test('импорт сохраняет оригиналы, варианты и д
     assert.equal(profiles[index].source, original);
   }
   assert.deepEqual(profiles.map(person => person.programs.map(plan => plan.days.map(day => day.items.length))), [
-    [[13, 20, 32, 2], [64]], [[6, 6, 6]]
+    [[13, 20, 32, 9], [64]], [[6, 6, 6]]
   ]);
   assert.deepEqual(exercises['me-split-9'].variants.map(({ working, target }) => [working, target]), [
     [110, 115], [95, 100], [90, 95], [75, 80]
@@ -41,7 +41,7 @@ test('импорт сохраняет оригиналы, варианты и д
     [['me-split-9', 'Грудь'], ['me-split-46', 'Трицепс']],
     [['me-split-67', 'Спина'], ['me-split-104', 'Бицепс'], ['me-split-135', 'Предплечья']],
     [['me-split-148', 'Ноги'], ['me-split-215', 'Плечи'], ['me-split-245', 'Пресс'], ['me-split-268', 'Шея']],
-    []
+    [['me-split-272', 'Кардио'], ['me-mobility-knee-lift', 'Поясница и тазобедренные']]
   ]);
   assert.equal(exercises['me-split-31'].title, 'Сведение рук в тренажёре («бабочка»)');
   assert.equal(exercises['me-split-156'].title, 'Гакк-приседания');
@@ -58,6 +58,31 @@ test('импорт сохраняет оригиналы, варианты и д
     const variants = exercises[exerciseId].variants;
     assert.deepEqual(variants.filter(variant => !variant.archived).map(variant => variant.name), names);
     assert.equal(variants.find(variant => variant.archived).id, `${exerciseId}-1`);
+  }
+});
+
+test('для всех вариантов Иришки есть видео и подсказки, а субботняя подвижность остаётся текстом', () => {
+  const [owner, irishka] = profiles;
+  for (const day of irishka.programs[0].days) {
+    for (const item of day.items) {
+      const ids = item.linkOnly ? item.links : [item.id];
+      for (const id of ids) {
+        for (const variant of exercises[id].variants.filter(entry => !entry.archived)) {
+          assert.ok(variant.guides?.length, `Нет подсказки для ${variant.id}`);
+          for (const { media, start, motion, cue } of variant.guides) {
+            assert.ok(media.url.startsWith('https://') && start && motion && cue);
+          }
+        }
+      }
+    }
+  }
+  const saturday = owner.programs[0].days.find(day => day.index === 5);
+  const mobility = saturday.items.filter(item => item.id.startsWith('me-mobility-'));
+  assert.equal(mobility.length, 7);
+  for (const item of mobility) {
+    assert.equal(item.loggable, false);
+    assert.match(exercises[item.id].text, /Ролик [12] · 0:\d\d/);
+    assert.ok(exercises[item.id].variants.every(variant => !variant.guides));
   }
 });
 
@@ -198,6 +223,7 @@ test('два аккаунта ведут оба профиля и открыва
       oldDb.prepare('INSERT INTO custom_exercises VALUES (?, ?, ?, ?)').run(formerCustomId, 'Добавлено раньше', 'Старая техника', 30);
       oldDb.prepare('INSERT INTO day_exercises VALUES (?, ?, ?, ?)').run('0'.repeat(32), 'full-me-4', formerCustomId, null);
       oldDb.prepare('INSERT INTO day_exercises VALUES (?, ?, ?, ?)').run('3'.repeat(32), 'full-me-2', 'me-split-9', null);
+      oldDb.prepare('INSERT INTO day_exercises VALUES (?, ?, ?, ?)').run('8'.repeat(32), 'split-5', 'me-split-9', null);
     } finally {
       oldDb.close();
     }
@@ -229,6 +255,10 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal(before.sets[0].variant_id, lift);
     assert.ok(before.sets.some(set => set.id === previousSet.id));
     assert.equal(before.variants.length, 0);
+    const saturday = before.profiles[0].programs[0].days.find(day => day.id === 'split-5');
+    assert.equal(saturday.items[2].id, 'me-split-9');
+    assert.equal(saturday.items[3].group, 'Поясница и тазобедренные');
+    assert.equal((await first('days/split-5/exercises', 'POST', { id: '8'.repeat(32), exerciseId: 'me-split-9' })).status, 200);
     for (const set of previousIrishkaSets) {
       assert.ok(before.sets.some(row => row.id === set.id && row.variant_id === set.variantId));
       assert.equal((await first('sets', 'POST', { ...set, id: '7'.repeat(32) })).status, 404);

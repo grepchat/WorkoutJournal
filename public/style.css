@@ -198,6 +198,15 @@ body:has(dialog[open]) { overflow: hidden; }
 .coach-attachment { display: flex; align-items: center; gap: 9px; min-height: 44px; font-size: .9rem; }
 .coach-attachment input { width: 18px; height: 18px; min-height: 0; accent-color: var(--accent); }
 .coach-provider { font-size: .8rem; }
+.technique-guides { display: grid; gap: 12px; }
+.technique-guide { display: grid; gap: 12px; padding: 12px; background: var(--inset); border: 1px solid var(--line); border-radius: 11px; }
+.technique-guide > button { justify-self: start; }
+.technique-player { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 8px; background: #101112; }
+.guide-steps { margin: 0; }
+.guide-steps dt { font-weight: 700; }
+.guide-steps dd { margin: 3px 0 9px; color: #d5d9d1; line-height: 1.5; }
+.guide-steps dd:last-child { margin-bottom: 0; }
+.guide-source { justify-self: start; color: var(--accent); font-size: .85rem; }
 .select-label { display: grid; gap: 7px; }
 .select-label select { width: 100%; text-overflow: ellipsis; }
 .detail-tabs button { flex: 1; }

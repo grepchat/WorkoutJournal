@@ -239,6 +239,8 @@ function formerFullBodyExercises(items, additions) {
 
 const dayAdditions = () => db.prepare('SELECT * FROM day_exercises ORDER BY rowid').all();
 const additionGroups = day => day.groups ?? day.items.flatMap(item => item.group ? [item.group] : []);
+// Before Saturday had groups, custom exercises there were stored with a null group.
+const placementGroup = (day, group) => day.id === 'split-5' && group === null ? 'Кардио' : group;
 
 function arrangedDay(day, additions) {
   const saved = db.prepare('SELECT * FROM day_arrangements WHERE day_id = ?').get(day.id);
@@ -252,7 +254,8 @@ function arrangedDay(day, additions) {
     groups.get(group).push(item);
   }
   for (const row of additions) {
-    if (row.day_id === day.id) groups.get(row.muscle_group)?.push(placedExercise(row.exercise_id));
+    if (row.day_id !== day.id) continue;
+    groups.get(placementGroup(day, row.muscle_group))?.push(placedExercise(row.exercise_id));
   }
   if (day.id === fullBodyWorkout.id) {
     const former = formerFullBodyExercises([...groups.values()].flat(), additions);
@@ -320,7 +323,8 @@ function addExercise(dayId, body) {
   const workout = workoutDays.get(dayId);
   if (!workout) throw new RequestError(404, 'Тренировочный день не найден.');
   const { day, profileId } = workout;
-  const { id, group = null, technique = '', target = null } = body;
+  const { id, group: requestedGroup = null, technique = '', target = null } = body;
+  const group = placementGroup(day, requestedGroup);
   if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) throw new RequestError(400, 'Не удалось сохранить упражнение.');
   const groups = additionGroups(day);
   if (groups.length ? !groups.includes(group) : group !== null) throw new RequestError(400, 'Выбери группу упражнений для этого дня.');
@@ -342,7 +346,7 @@ function addExercise(dayId, body) {
     const previous = db.prepare('SELECT * FROM day_exercises WHERE id = ?').get(id);
     if (previous) {
       const saved = creating ? customExercise(exerciseId) : undefined;
-      if (previous.day_id !== dayId || previous.exercise_id !== exerciseId || previous.muscle_group !== group
+      if (previous.day_id !== dayId || previous.exercise_id !== exerciseId || placementGroup(day, previous.muscle_group) !== group
         || (creating && (!saved || saved.title !== title || saved.technique !== technique || saved.target !== target))) {
         throw new RequestError(409, 'Это добавление уже сохранено с другими данными.');
       }
@@ -478,7 +482,11 @@ createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'no-referrer');
-  response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'");
+  response.setHeader('Content-Security-Policy', [
+    "default-src 'self'", "img-src 'self' data:", "media-src 'self' https://cdn.jsdelivr.net",
+    'frame-src https://player.vimeo.com https://www.youtube-nocookie.com',
+    "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'", "object-src 'none'"
+  ].join('; '));
   try {
     const path = new URL(request.url, 'http://localhost').pathname;
     if (path.startsWith('/api/')) return await api(request, response, path);

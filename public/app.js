@@ -569,10 +569,46 @@ function renderDetail() {
       </select></label>` : ''}
       ${variant ? `<div class="segmented detail-tabs" aria-label="Упражнение"><button data-action="detail-tab" data-value="sets" aria-pressed="${tab === 'sets'}">Вес и подходы</button><button data-action="detail-tab" data-value="technique" aria-pressed="${tab === 'technique'}">Техника</button></div>` : ''}
       ${tab === 'sets' ? setsTab(previous, sets, variant.exercise) : `
+        ${!detail.editing && variant?.guides ? renderTechniqueGuides(variant.guides) : ''}
         ${alternate && !detail.editing ? `<div class="technique"><div class="section-head"><h3>Запись в программе</h3><button class="icon-button" data-action="edit-technique" data-value="primary" aria-label="Редактировать запись в программе">${icon('edit')}</button></div><p class="note-text">${e(currentNote(exercise.id, exercise.text).body)}</p></div>` : ''}
         ${detail.editing ? `${noteForm(note)}<div id="conflict" class="conflict" hidden></div>` : `<section class="technique"><div class="section-head"><h3>Техника и заметки</h3><button class="icon-button" data-action="edit-technique" data-value="selected" aria-label="Редактировать технику">${icon('edit')}</button></div><p class="note-text">${e(note.body) || 'Заметка пока пуста.'}</p></section>`}
       `}
     </div>`;
+}
+
+function renderTechniqueGuides(guides) {
+  return `<section class="technique-guides" aria-label="Видео и техника">${guides.map(({ title, media, start, motion, cue }, index) => `
+    <article class="technique-guide">
+      <h3>${e(title)}</h3>
+      <button type="button" class="button secondary" data-action="play-technique" data-value="${index}" aria-label="Смотреть видео. ${e(title)}">Смотреть видео</button>
+      <dl class="guide-steps">
+        <dt>Исходное положение</dt><dd>${e(start)}</dd>
+        <dt>Движение</dt><dd>${e(motion)}</dd>
+        <dt>На что обратить внимание</dt><dd>${e(cue)}</dd>
+      </dl>
+      <a class="guide-source" href="${e(media.source ?? media.url)}" target="_blank" rel="noopener noreferrer">Открыть источник · ${e(media.credit)}</a>
+    </article>`).join('')}</section>`;
+}
+
+function playTechnique(button, index) {
+  const guide = detail.options.find(variant => variant.id === detail.picked)?.guides?.[index];
+  if (!guide) return;
+  const { media, title } = guide;
+  const player = document.createElement(media.type === 'video' ? 'video' : 'iframe');
+  player.className = 'technique-player';
+  player.src = media.url;
+  player.title = title;
+  if (media.type === 'video') {
+    player.controls = true;
+    player.playsInline = true;
+  } else {
+    player.referrerPolicy = 'strict-origin-when-cross-origin';
+    player.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
+    player.allowFullscreen = true;
+  }
+  button.replaceWith(player);
+  player.focus({ preventScroll: true });
+  if (media.type === 'video') player.play().catch(() => {});
 }
 
 function optionName(item, entry) {
@@ -832,6 +868,7 @@ document.addEventListener('click', async event => {
     case 'exercise': openExercise(day().items.find(item => item.id === value)); break;
     case 'note': openNote(profile().notes.find(note => note.id === value)); break;
     case 'detail-tab': detail.tab = value; detail.editing = undefined; renderDetail(); break;
+    case 'play-technique': playTechnique(button, Number(value)); break;
     case 'edit-technique': detail.editing = value; renderDetail(); dialog.querySelector('textarea')?.focus(); break;
     case 'target': detail.target = !detail.target; renderDetail(); dialog.querySelector('[name="target"]')?.focus(); break;
     case 'working': await makeWorking(button); break;
