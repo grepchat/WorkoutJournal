@@ -64,12 +64,12 @@ function selectDefaults() {
   activeDay = picked.id;
 }
 
-async function api(path, method = 'GET', values) {
+async function api(path, method = 'GET', values, signal) {
   const result = await fetch(`/api/${path}`, {
     method,
     headers: values === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: values === undefined ? undefined : JSON.stringify(values),
-    cache: 'no-store'
+    cache: 'no-store', signal
   });
   const payload = await result.json();
   if (!result.ok) throw Object.assign(new Error(payload.error), { status: result.status });
@@ -625,7 +625,7 @@ function dialogHeader(title, label) {
 function noteForm(note) {
   return `<form data-form="note" data-id="${note.id}" data-revision="${note.revision}" class="stack">
     <label for="note-text">Текст заметки</label><textarea name="body" id="note-text" maxlength="15000" rows="9">${e(note.body)}</textarea>
-    <button class="button primary">Сохранить заметку</button><p class="form-error" aria-live="polite"></p></form>`;
+    <button type="submit" class="button primary">Сохранить заметку</button><p class="form-error" aria-live="polite"></p></form>`;
 }
 
 function setsTab(previous, sets, exercise) {
@@ -667,7 +667,9 @@ function decimal(value) {
 }
 
 function formError(form, error) {
-  form.querySelector('.form-error').textContent = error instanceof TypeError ? 'Нет связи с сервером. Повтори сохранение.' : error.message;
+  const text = error.name === 'TimeoutError' ? 'Не удалось подтвердить сохранение. Повтори попытку.'
+    : error instanceof TypeError ? 'Нет связи с сервером. Повтори сохранение.' : error.message;
+  form.querySelector('.form-error').textContent = text;
 }
 
 function feedback(text) {
@@ -690,6 +692,12 @@ document.addEventListener('submit', async event => {
   submit.disabled = true;
   form.querySelector('.form-error').textContent = '';
   const fields = Object.fromEntries(new FormData(form));
+  const noteText = form.dataset.form === 'note' ? form.elements.body : null;
+  if (noteText) {
+    dialog.querySelector('.dialog-body .success')?.remove();
+    noteText.readOnly = true;
+    submit.textContent = 'Сохраняем заметку…';
+  }
   try {
     switch (form.dataset.form) {
       case 'login':
@@ -761,13 +769,15 @@ document.addEventListener('submit', async event => {
         break;
       }
       case 'note': {
-        const result = await api(`notes/${form.dataset.id}`, 'PUT', { body: fields.body, revision: Number(form.dataset.revision) });
+        const result = await api(`notes/${form.dataset.id}`, 'PUT', { body: fields.body, revision: Number(form.dataset.revision) },
+          AbortSignal.timeout?.(15_000));
         upsert(data.notes, result);
         render();
         if (detail.note) detail.note = result;
         detail.editing = undefined;
         renderDetail();
         feedback('Заметка сохранена.');
+        dialog.scrollTop = 0;
         break;
       }
     }
@@ -775,9 +785,14 @@ document.addEventListener('submit', async event => {
     formError(form, error);
     if (error.status === 401 && form.dataset.form !== 'login') showGuest();
     if (error.status === 409) await recoverConflict(form);
+    if (noteText && form.isConnected) form.querySelector('.form-error').scrollIntoView({ block: 'nearest' });
   } finally {
     requestInProgress = false;
     submit.disabled = false;
+    if (noteText) {
+      noteText.readOnly = false;
+      submit.textContent = 'Сохранить заметку';
+    }
   }
 });
 
@@ -881,6 +896,7 @@ document.addEventListener('click', async event => {
 });
 
 document.addEventListener('input', event => {
+  if (event.target.id === 'note-text') dialog.querySelector('.dialog-body .success')?.remove();
   if (event.target.id === 'coach-question') detail.coach.draft = event.target.value;
   if (event.target.id !== 'exercise-query' || requestInProgress) return;
   const catalog = programExercises(event.target.value);

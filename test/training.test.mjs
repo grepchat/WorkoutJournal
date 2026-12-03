@@ -268,7 +268,10 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal((await second(`sets/${previousSet.id}/working`, 'PUT', { revision: 0 })).body.working, 115);
     assert.equal((await first(`variants/${lift}`, 'PUT', { revision: 0, target: 40 })).status, 409);
     assert.equal((await first(`variants/${lift}`, 'PUT', { revision: 1, target: 40 })).body.target, 40);
-    assert.equal((await first('notes/irishka-general', 'PUT', { body: 'Новая заметка', revision: 0 })).status, 200);
+    const noteEdit = { body: 'Новая заметка', revision: 0 };
+    const savedNote = await first('notes/irishka-general', 'PUT', noteEdit);
+    assert.equal(savedNote.status, 200);
+    assert.deepEqual((await first('notes/irishka-general', 'PUT', noteEdit)).body, savedNote.body);
     assert.equal((await second('notes/irishka-general', 'PUT', { body: 'Старая версия', revision: 0 })).status, 409);
 
     const existing = { id: 'd'.repeat(32), exerciseId: 'irishka-full-13' };

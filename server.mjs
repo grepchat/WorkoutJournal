@@ -464,7 +464,9 @@ async function api(request, response, path) {
     if (typeof body !== 'string' || body.length > 15_000 || !Number.isInteger(revision) || revision < 0) {
       throw new RequestError(400, 'Заметка должна содержать не более 15 000 символов.');
     }
-    const previous = db.prepare('SELECT revision FROM note_state WHERE id = ?').get(id)?.revision ?? 0;
+    const saved = db.prepare('SELECT id, body, revision FROM note_state WHERE id = ?').get(id);
+    if (saved?.body === body) return send(response, 200, saved);
+    const previous = saved?.revision ?? 0;
     const conflict = new RequestError(409, 'Заметку уже изменили. Твой текст сохранён в поле. Сравни его с последней версией.');
     if (revision !== previous) throw conflict;
     const result = db.prepare(`
