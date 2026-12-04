@@ -167,6 +167,17 @@ const irishka = [[0, 13, 18], [2, 20, 25, 26], [4, 28, 33]].map(([index, from, t
   return makeDay('full-irishka', index, 'Full body', items, extra ? source(1, extra) : '');
 });
 
+export const irishkaMuscleGroups = Object.fromEntries([
+  ['Ягодицы', [13, 17, 20, 29, 32]],
+  ['Ноги', [16, 20, 28, 29, 31]],
+  ['Грудь', [14]],
+  ['Спина', [15, 21, 22]],
+  ['Плечи', [23, 24]],
+  ['Бицепс', [25]],
+  ['Трицепс', [18]],
+  ['Пресс', [33]]
+].map(([group, ids]) => [group, ids.map(id => `irishka-full-${id}`)]));
+
 export const profiles = [
   {
     id: 'me', name: 'Мой профиль', initial: 'Я', defaultReps: 10,

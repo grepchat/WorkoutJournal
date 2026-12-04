@@ -7,6 +7,9 @@ const bottomNavigation = window.matchMedia('(max-width: 690px)');
 const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const numbers = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
 const dateLabel = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const visitDateLabel = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const visitMonthLabel = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' });
+const builderDayId = 'full-irishka-builder';
 const variantFormats = new Intl.PluralRules('ru-RU');
 const iconPaths = {
   lift: '<path d="M6 4h3v16H6zM15 4h3v16h-3zM9 12h6M2 8h4v8H2zM18 8h4v8h-4z"/>',
@@ -49,7 +52,8 @@ let stateGeneration = 0;
 
 const profile = () => data.profiles.find(person => person.id === activeProfile) ?? data.profiles[0];
 const program = () => profile().programs.find(plan => plan.id === activeProgram) ?? profile().programs[0];
-const day = () => program().days.find(workout => workout.id === activeDay) ?? program().days[0];
+const day = () => profile().id === 'irishka' && activeDay === builderDayId ? builderDay()
+  : program().days.find(workout => workout.id === activeDay) ?? program().days[0];
 
 function selectDefaults() {
   const person = profile();
@@ -61,7 +65,7 @@ function selectDefaults() {
   const picked = plan.days.find(workout => workout.id === lastDay)
     ?? plan.days.find(workout => workout.index === weekday)
     ?? plan.days[0];
-  activeDay = picked.id;
+  activeDay = person.id === 'irishka' && lastDay === builderDayId ? builderDayId : picked.id;
 }
 
 async function api(path, method = 'GET', values, signal) {
@@ -162,6 +166,14 @@ function findVariant(id) {
   }
 }
 
+function builderDay() {
+  const items = data.irishka.workout.ids.flatMap(variantId => {
+    const variant = findVariant(variantId);
+    return variant ? [{ id: variant.exercise.id, variantId, links: [], loggable: true }] : [];
+  });
+  return { id: builderDayId, name: 'Конструктор', title: 'Full body', items };
+}
+
 function setRows(sets, withName = false) {
   return sets.map(entry => {
     const variant = withName ? findVariant(entry.variant_id) : undefined;
@@ -180,6 +192,7 @@ function workoutPage() {
   const person = profile();
   const recent = selectedSets(person).slice(0, 4);
   const title = workout.title === 'Full body' ? workout.name : workout.title;
+  const building = workout.id === builderDayId;
   return `<section class="hero ${plan.singleWorkout ? 'hero-single' : ''}">
     <div class="hero-content">${plan.singleWorkout ? '' : `<div class="eyebrow"><span></span>${e(workout.title === 'Full body' ? plan.name : workout.name)}</div>`}
     <h1>${e(title)}</h1><p>${workout.items.length} ${exerciseWord(workout.items.length)}</p></div>
@@ -193,15 +206,15 @@ function workoutPage() {
       ${plan.singleWorkout ? '' : `<div class="day-tabs" aria-label="Дни недели">${weekdays.map((name, index) => {
         const option = plan.days.find(entry => entry.index === index);
         return `<button data-action="day" data-value="${option?.id ?? ''}" ${option ? `aria-label="${option.name}" aria-pressed="${option.id === workout.id}"` : 'disabled'}>${name}</button>`;
-      }).join('')}</div>`}
+      }).join('')}${person.id === 'irishka' ? `<button class="builder-tab" data-action="day" data-value="${builderDayId}" aria-pressed="${building}">Конструктор</button>` : ''}</div>`}
       <div class="section-head exercise-head"><h2>Упражнения</h2></div>
-      ${!workout.items.length ? '<p class="muted">В списке пока нет упражнений.</p>'
+      ${!workout.items.length ? `<p class="muted">${building ? 'Выбери упражнения для своей Full body тренировки.' : 'В списке пока нет упражнений.'}</p>`
         : plan.singleWorkout ? fullBodyList(workout) : `<div class="exercise-list">${workout.items.map(item =>
         `${item.group ? `<h3 class="muscle-group">${e(item.group)}</h3>` : ''}${exerciseRow(item)}`).join('')}</div>`}
-      <div class="exercise-actions">
+      <div class="exercise-actions">${building ? `<button class="button secondary add-exercise" data-action="edit-builder">${icon('edit')} ${workout.items.length ? 'Редактировать тренировку' : 'Собрать тренировку'}</button>` : `
         ${workout.items.length || workout.removedItems.length ? `<button class="button secondary add-exercise" data-action="edit-workout">${icon('edit')} Редактировать список</button>` : ''}
         <button class="button secondary add-exercise" data-action="add-exercise">${icon('plus')} Добавить упражнение</button>
-      </div>
+      `}</div>
       ${workout.text ? `<div class="extra-note">${e(workout.text)}</div>` : ''}
       ${plan.text ? `<details class="extra-note"><summary>О программе</summary><p class="note-text">${e(plan.text)}</p></details>` : ''}
     </section>
@@ -240,7 +253,8 @@ function exerciseWord(count) {
 function exerciseRow(item) {
   const exercise = data.exercises[item.id];
   const items = choices(item);
-  const first = items.find(variant => !variant.primary) ?? items[0];
+  const chosen = items.find(variant => variant.id === item.variantId);
+  const first = chosen ?? items.find(variant => !variant.primary) ?? items[0];
   const values = first && currentVariant(first);
   const hasWeight = values && (values.working !== null || values.target !== null);
   const variants = items.length;
@@ -248,20 +262,51 @@ function exerciseRow(item) {
   return `<button class="exercise ${hasWeight ? 'has-weight' : ''}" data-action="exercise" data-value="${item.id}">
     <span class="exercise-mark">${icon(item.loggable ? 'lift' : 'activity')}</span>
     <span class="exercise-copy"><strong>${e(exercise.title)}</strong>
-      <span>${item.loggable ? (variants > 1 ? `${variants} ${variantWord}` : 'Техника и подходы') : 'Заметка'}</span></span>
-    ${hasWeight ? `<span class="exercise-weight">${weight(values.working ?? values.target)}<small>${values.working === null ? 'цель' : variants > 1 ? 'первый вариант' : 'рабочий вес'}</small></span>` : ''}
+      <span>${chosen && variants > 1 ? e(chosen.name) : item.loggable ? (variants > 1 ? `${variants} ${variantWord}` : 'Техника и подходы') : 'Заметка'}</span></span>
+    ${hasWeight ? `<span class="exercise-weight">${weight(values.working ?? values.target)}<small>${values.working === null ? 'цель' : variants > 1 && !chosen ? 'первый вариант' : 'рабочий вес'}</small></span>` : ''}
     <span class="row-chevron">${icon('chevron')}</span>
   </button>`;
 }
 
 function historyPage() {
   const entries = selectedSets();
-  return `<section class="standard-page"><div class="page-heading"><h1>Журнал</h1><p>${e(profile().name)} · записанные подходы</p></div>
+  return `<section class="standard-page"><div class="page-heading"><h1>Журнал</h1><p>${e(profile().name)}${profile().id === 'irishka' ? '' : ' · записанные подходы'}</p></div>
+    ${profile().id === 'irishka' ? attendancePanel() : ''}
     ${entries.length ? progressPanel(entries) : ''}
     <section class="tile history-panel" aria-label="История подходов">${entries.length
       ? `<h2>История подходов</h2><ul class="set-list">${setRows(entries, true)}</ul>`
       : `<span class="icon-box">${icon('history')}</span><h2>Пока нет подходов</h2><p>Открой упражнение в программе, чтобы записать вес и повторения.</p>
         <button class="button primary" data-action="page" data-value="workout">К тренировкам</button>`}</section></section>`;
+}
+
+function attendancePanel() {
+  const { today, dates } = data.irishka.attendance;
+  const asDate = value => new Date(`${value}T00:00:00Z`);
+  const month = visitMonthLabel.format(asDate(today));
+  const count = dates.filter(date => date.startsWith(today.slice(0, 7))).length;
+  const marked = dates.includes(today);
+  return `<section class="tile attendance-panel" aria-labelledby="visits-title">
+    <div class="tile-head"><span class="icon-box">${icon('calendar')}</span><h2 id="visits-title">Посещения зала</h2></div>
+    <p class="muted">За ${e(month)} · ${number(count)}</p>
+    <form class="stack" data-form="visit">
+      <input type="hidden" name="date" value="${today}">
+      <button class="button primary" type="submit" ${marked ? 'disabled' : ''}>${marked ? 'Сегодня отмечено' : 'Отметить сегодня'}</button>
+      <p class="form-error" aria-live="polite"></p>
+    </form>
+    <form class="visit-date-form" data-form="visit">
+      <label class="select-label">Прошедшая дата<input type="date" name="date" max="${today}" required></label>
+      <button class="button secondary" type="submit">Добавить дату</button>
+      <p class="form-error" aria-live="polite"></p>
+    </form>
+    ${dates.length ? `<details id="visit-history" ${readPreference('visit-history') === '1' ? 'open' : ''}><summary>История посещений</summary><ul class="set-list">${dates.map(date => {
+      const label = visitDateLabel.format(asDate(date));
+      return `<li class="visit-entry"><time datetime="${date}">${e(label)}</time>
+        <form data-form="visit"><input type="hidden" name="date" value="${date}"><input type="hidden" name="present" value="0">
+          <button type="submit" class="button secondary" aria-label="Снять отметку за ${e(label)}">Снять отметку</button>
+          <p class="form-error" aria-live="polite"></p>
+        </form></li>`;
+    }).join('')}</ul></details>` : '<p class="muted">Отметок пока нет.</p>'}
+  </section>`;
 }
 
 function progressPanel(entries) {
@@ -382,6 +427,72 @@ function openWorkoutEditor() {
   dialog.showModal();
 }
 
+function openBuilder() {
+  const { muscleGroups, workout } = data.irishka;
+  detail = { builder: { group: Object.keys(muscleGroups)[0], ids: [...workout.ids], revision: workout.revision } };
+  renderDetail();
+  dialog.showModal();
+}
+
+function renderBuilder() {
+  const builder = detail.builder;
+  const { muscleGroups, workout } = data.irishka;
+  const selected = builder.ids.map(findVariant);
+  const used = new Set(selected.map(variant => variant.exercise.id));
+  const available = muscleGroups[builder.group].filter(id => !used.has(id));
+  const chosen = available.includes(builder.exerciseId) ? builder.exerciseId : available[0];
+  const variants = chosen ? data.exercises[chosen].variants.filter(variant => !variant.archived) : [];
+  const option = (value, label, active) => `<option value="${e(value)}" ${value === active ? 'selected' : ''}>${e(label)}</option>`;
+  const unchanged = JSON.stringify(builder.ids) === JSON.stringify(workout.ids);
+  dialog.innerHTML = `${dialogHeader('Конструктор', 'Иришка · Full body')}
+    <div class="dialog-body">
+      <form data-form="builder" class="stack">
+        <button type="submit" class="button primary" ${unchanged ? 'disabled' : ''}>Сохранить тренировку</button>
+        <p class="form-error" aria-live="polite"></p>
+        <label class="select-label">Группа мышц<select id="builder-group">
+          ${Object.keys(muscleGroups).map(name => option(name, name, builder.group)).join('')}
+        </select></label>
+        <label class="select-label">Упражнение<select id="builder-exercise" ${available.length ? '' : 'disabled'}>
+          ${available.map(id => option(id, data.exercises[id].title, chosen)).join('') || '<option>Все упражнения группы уже добавлены</option>'}
+        </select></label>
+        ${variants.length > 1 ? `<label class="select-label">Вариант<select name="builderVariant">
+          ${variants.map(variant => option(variant.id, variant.name)).join('')}</select></label>`
+          : `<input type="hidden" name="builderVariant" value="${e(variants[0]?.id)}">`}
+        <button type="button" class="button secondary" data-action="builder-add" ${variants.length ? '' : 'disabled'}>${icon('plus')} Добавить в тренировку</button>
+        <h3>Состав тренировки</h3>
+        ${selected.length ? `<ol class="workout-edit-list">${selected.map((variant, index) => {
+          const title = e(variant.exercise.title);
+          return `<li><div><strong>${title}</strong>${variant.name !== variant.exercise.title ? `<p class="secondary-text">${e(variant.name)}</p>` : ''}</div>
+            <div class="workout-edit-actions">
+              <button type="button" class="icon-button" data-action="builder-up" data-value="${variant.id}" aria-label="Выше. ${title}" ${index === 0 ? 'disabled' : ''}>${icon('up')}</button>
+              <button type="button" class="icon-button" data-action="builder-down" data-value="${variant.id}" aria-label="Ниже. ${title}" ${index === selected.length - 1 ? 'disabled' : ''}>${icon('down')}</button>
+              <button type="button" class="icon-button" data-action="builder-remove" data-value="${variant.id}" aria-label="Убрать. ${title}">${icon('close')}</button>
+            </div></li>`;
+        }).join('')}</ol>` : '<p class="muted">Добавь первое упражнение.</p>'}
+      </form>
+    </div>`;
+}
+
+function changeBuilder(action, id) {
+  const { ids } = detail.builder;
+  if (action === 'builder-add') {
+    ids.push(dialog.querySelector('[name="builderVariant"]').value);
+  } else {
+    const index = ids.indexOf(id);
+    if (action === 'builder-remove') ids.splice(index, 1);
+    else {
+      const neighbour = index + (action === 'builder-up' ? -1 : 1);
+      [ids[index], ids[neighbour]] = [ids[neighbour], ids[index]];
+    }
+  }
+  const scroll = dialog.scrollTop;
+  renderDetail();
+  const matching = dialog.querySelector(`[data-action="${action}"][data-value="${id ?? ''}"]:not(:disabled)`);
+  const target = matching ?? dialog.querySelector('[data-action="builder-add"]:not(:disabled), [data-form="builder"] button[type="submit"]:not(:disabled)');
+  target?.focus({ preventScroll: true });
+  dialog.scrollTop = scroll;
+}
+
 function renderWorkoutEditor() {
   const { sections, index, original } = detail.workoutEditor;
   const { ids, removed } = sections[index];
@@ -443,7 +554,7 @@ const currentNote = (id, original) => data.notes.find(entry => entry.id === id) 
 
 function openExercise(item) {
   const options = item.loggable ? choices(item) : [];
-  const preferred = readPreference(`variant:${item.id}`);
+  const preferred = item.variantId ?? readPreference(`variant:${item.id}`);
   const selected = options.find(variant => variant.id === preferred) ?? options.find(variant => !variant.primary) ?? options[0];
   detail = { item, options, picked: selected?.id, tab: selected ? 'sets' : 'technique' };
   renderDetail();
@@ -547,6 +658,7 @@ async function submitCoach(form) {
 function renderDetail() {
   if (detail.coach) return renderCoach(detail.coach);
   if (detail.workoutEditor) return renderWorkoutEditor();
+  if (detail.builder) return renderBuilder();
   if (detail.adding) return renderAddExercise();
   if (detail.note) {
     dialog.innerHTML = `${dialogHeader(detail.title, 'Заметки профиля')}
@@ -742,6 +854,22 @@ document.addEventListener('submit', async event => {
         message('Список упражнений сохранён.');
         break;
       }
+      case 'builder': {
+        const { ids, revision } = detail.builder;
+        data.irishka.workout = await api('irishka/workout', 'PUT', { ids, revision });
+        dialog.close();
+        render();
+        app.querySelector('[data-action="edit-builder"]')?.focus({ preventScroll: true });
+        message('Тренировка сохранена.');
+        break;
+      }
+      case 'visit': {
+        const present = fields.present !== '0';
+        data.irishka.attendance = await api('irishka/visits', 'PUT', { date: fields.date, present });
+        render();
+        message(present ? 'Посещение отмечено.' : 'Отметка снята.');
+        break;
+      }
       case 'set': {
         const weight = decimal(fields.weight);
         const reps = decimal(fields.reps);
@@ -819,6 +947,8 @@ async function recoverConflict(form) {
       });
       conflict.append(title, paragraph, button);
       conflict.hidden = false;
+    } else if (form.dataset.form === 'builder') {
+      render();
     } else if (form.dataset.form === 'target') {
       render();
       renderDetail();
@@ -870,6 +1000,11 @@ document.addEventListener('click', async event => {
     case 'add-exercise': openAddExercise(); break;
     case 'open-coach': await openCoach(); break;
     case 'edit-workout': openWorkoutEditor(); break;
+    case 'edit-builder': openBuilder(); break;
+    case 'builder-add':
+    case 'builder-up':
+    case 'builder-down':
+    case 'builder-remove': changeBuilder(action, value); break;
     case 'move-up':
     case 'move-down':
     case 'hide-exercise':
@@ -906,12 +1041,22 @@ document.addEventListener('input', event => {
 });
 
 document.addEventListener('toggle', event => {
+  if (event.target.id === 'visit-history' && data && event.target.isConnected) {
+    remember('visit-history', event.target.open ? '1' : '0');
+  }
   const group = event.target.dataset?.workoutGroup;
   if (group && data && event.target.isConnected) remember(`full-body-group:${group}`, event.target.open ? '1' : '0');
 }, true);
 
 document.addEventListener('change', event => {
   if (requestInProgress) return;
+  if (event.target.id === 'builder-group' || event.target.id === 'builder-exercise') {
+    const { id, value } = event.target;
+    if (id === 'builder-group') detail.builder.group = value;
+    else detail.builder.exerciseId = value;
+    renderDetail();
+    document.getElementById(id).focus();
+  }
   if (event.target.name === 'journal' && detail?.coach) detail.coach.profileId = event.target.checked ? profile().id : null;
   if (event.target.id === 'edit-workout-group') {
     detail.workoutEditor.index = Number(event.target.value);
@@ -927,7 +1072,7 @@ document.addEventListener('change', event => {
   }
   if (event.target.id === 'variant') {
     detail.picked = event.target.value;
-    remember(`variant:${detail.item.id}`, detail.picked);
+    if (!detail.item.variantId) remember(`variant:${detail.item.id}`, detail.picked);
     detail.editing = undefined;
     detail.target = false;
     renderDetail();
@@ -960,7 +1105,7 @@ async function refresh() {
     const next = await api('state');
     if (generation !== stateGeneration || dialog.open || !data) return;
     const accountChanged = next.account.profileId !== data.account.profileId;
-    const changed = ['sets', 'variants', 'notes', 'profiles'].some(key => JSON.stringify(next[key]) !== JSON.stringify(data[key]));
+    const changed = ['sets', 'variants', 'notes', 'profiles', 'irishka'].some(key => JSON.stringify(next[key]) !== JSON.stringify(data[key]));
     if (accountChanged || changed) {
       data = next;
       if (accountChanged) {

@@ -233,6 +233,8 @@ test('два аккаунта ведут оба профиля и открыва
     const lift = 'irishka-full-13-2';
     const entry = { id: 'a'.repeat(32), variantId: lift, weight: 37.5, reps: 12 };
     assert.equal((await first('state')).status, 401);
+    assert.equal((await first('irishka/visits', 'PUT', { date: '2026-01-02', present: true })).status, 401);
+    assert.equal((await first('irishka/workout', 'PUT', { ids: [], revision: 0 })).status, 401);
     assert.equal((await first('coach')).status, 401);
     assert.equal((await first('sets', 'POST', entry)).status, 401);
     assert.equal((await client(server.origin, `training_session=${oldToken}`)('state')).status, 401);
@@ -251,6 +253,24 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal((await first('sets', 'POST', entry)).status, 200);
     assert.equal((await first('sets', 'POST', { ...entry, weight: 38 })).status, 409);
     const before = (await second('state')).body;
+    const visit = { date: before.irishka.attendance.today, present: true };
+    assert.equal((await first('irishka/visits', 'PUT', { date: '2025-02-30', present: true })).status, 400);
+    assert.equal((await first('irishka/visits', 'PUT', { date: '9999-12-31', present: true })).status, 400);
+    assert.deepEqual((await first('irishka/visits', 'PUT', visit)).body.dates, [visit.date]);
+    assert.deepEqual((await second('irishka/visits', 'PUT', visit)).body.dates, [visit.date]);
+    const oldVisit = { date: '2025-01-02', present: true };
+    assert.deepEqual((await second('irishka/visits', 'PUT', oldVisit)).body.dates, [visit.date, oldVisit.date]);
+    assert.deepEqual((await second('irishka/visits', 'PUT', { ...oldVisit, present: false })).body.dates, [visit.date]);
+
+    const builder = { ids: [lift, 'irishka-full-14-2'], revision: 0 };
+    assert.equal((await first('irishka/workout', 'PUT', { ...builder, ids: ['me-split-9-1'] })).status, 400);
+    assert.equal((await first('irishka/workout', 'PUT', { ...builder, ids: ['irishka-full-13-1'] })).status, 400);
+    assert.equal((await first('irishka/workout', 'PUT', { ...builder, ids: [lift, 'irishka-full-13-3'] })).status, 400);
+    assert.deepEqual((await first('irishka/workout', 'PUT', builder)).body, { ids: builder.ids, revision: 1 });
+    assert.deepEqual((await second('irishka/workout', 'PUT', builder)).body, { ids: builder.ids, revision: 1 });
+    const reordered = [...builder.ids].reverse();
+    assert.equal((await second('irishka/workout', 'PUT', { ids: reordered, revision: 0 })).status, 409);
+    assert.deepEqual((await second('irishka/workout', 'PUT', { ids: reordered, revision: 1 })).body, { ids: reordered, revision: 2 });
     assert.equal(before.sets.length, 5);
     assert.equal(before.sets[0].variant_id, lift);
     assert.ok(before.sets.some(set => set.id === previousSet.id));
@@ -337,6 +357,8 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal(reopened.status, 200);
     assert.equal((await restarted('login', 'POST', me)).status, 200);
     const after = reopened.body;
+    assert.deepEqual(after.irishka.attendance.dates, [visit.date]);
+    assert.deepEqual(after.irishka.workout, { ids: reordered, revision: 2 });
     assert.equal(after.sets.find(set => set.id === entry.id).weight, 37.5);
     for (const set of previousIrishkaSets) {
       assert.ok(after.sets.some(row => row.id === set.id && row.variant_id === set.variantId && row.weight === set.weight));

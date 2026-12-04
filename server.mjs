@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { exercises, formerFullBodyDays, fullBodyWorkout, profiles } from './seed.mjs';
+import { exercises, formerFullBodyDays, fullBodyWorkout, irishkaMuscleGroups, profiles } from './seed.mjs';
 import { CoachError, createCoach, createGigaChat } from './coach.mjs';
 
 const host = process.env.TRAINING_HOST?.trim() || '127.0.0.1';
@@ -77,6 +77,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS day_arrangements (
     day_id TEXT PRIMARY KEY, ordering TEXT NOT NULL, removed TEXT NOT NULL, revision INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS irishka_visits (visit_date TEXT PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS irishka_workout (id INTEGER PRIMARY KEY CHECK (id = 1), items TEXT NOT NULL, revision INTEGER NOT NULL);
 `);
 
 const workoutDays = new Map(profiles.flatMap(profile => profile.programs.flatMap(program =>
@@ -93,6 +95,8 @@ const allVariants = new Map(Object.values(exercises).flatMap(exercise =>
     ...variant, exerciseId: exercise.id, loggable: exercise.loggable !== false && !variant.archived
   }])
 ));
+const builderExerciseIds = new Set(Object.values(irishkaMuscleGroups).flat());
+const moscowDate = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeZone: 'Europe/Moscow' });
 const gigaKey = process.env.TRAINING_GIGACHAT_KEY?.trim();
 const coach = createCoach(db, { attachJournal, generate: !demo && gigaKey ? createGigaChat(gigaKey) : undefined });
 const noteKeys = new Set([
@@ -190,6 +194,52 @@ function signedInSession(request) {
 
 function validWeight(weight) {
   return Number.isFinite(weight) && weight >= 0 && weight <= 2000;
+}
+
+function attendance() {
+  return { today: moscowDate.format(new Date()), dates: db.prepare('SELECT visit_date FROM irishka_visits ORDER BY visit_date DESC').all().map(row => row.visit_date) };
+}
+
+function setVisit({ date, present }) {
+  const parsed = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
+  if (!parsed || !Number.isFinite(parsed.getTime()) || date !== parsed.toISOString().slice(0, 10)
+    || date > moscowDate.format(new Date()) || typeof present !== 'boolean') {
+    throw new RequestError(400, 'Выбери сегодняшнюю или прошедшую дату.');
+  }
+  if (present) db.prepare('INSERT INTO irishka_visits VALUES (?) ON CONFLICT DO NOTHING').run(date);
+  else db.prepare('DELETE FROM irishka_visits WHERE visit_date = ?').run(date);
+  return attendance();
+}
+
+function builtWorkout() {
+  const row = db.prepare('SELECT items, revision FROM irishka_workout WHERE id = 1').get();
+  return row ? { ids: JSON.parse(row.items), revision: row.revision } : { ids: [], revision: 0 };
+}
+
+function saveBuiltWorkout({ ids, revision }) {
+  if (!Array.isArray(ids) || !Number.isInteger(revision) || revision < 0 || ids.length > builderExerciseIds.size) {
+    throw new RequestError(400, 'Проверь список упражнений.');
+  }
+  const selected = new Set();
+  for (const id of ids) {
+    const variant = allVariants.get(id);
+    if (!variant?.loggable || !builderExerciseIds.has(variant.exerciseId) || selected.has(variant.exerciseId)) {
+      throw new RequestError(400, 'Выбери по одному варианту для каждого упражнения из программы Иришки.');
+    }
+    selected.add(variant.exerciseId);
+  }
+  const current = builtWorkout();
+  const items = JSON.stringify(ids);
+  if (items === JSON.stringify(current.ids)) return current;
+  const conflict = new RequestError(409, 'Тренировку уже изменили на другом устройстве. Проверь сохранённый состав.');
+  if (revision !== current.revision) throw conflict;
+  const result = db.prepare(`
+    INSERT INTO irishka_workout VALUES (1, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET items = excluded.items, revision = excluded.revision
+    WHERE irishka_workout.revision = ?
+  `).run(items, revision + 1, revision);
+  if (!result.changes) throw conflict;
+  return { ids, revision: revision + 1 };
 }
 
 const customExercise = id => db.prepare('SELECT * FROM custom_exercises WHERE id = ?').get(id);
@@ -411,10 +461,17 @@ async function api(request, response, path) {
     if (request.method === 'GET') return send(response, 200, coach.history(accountId));
     if (request.method === 'POST') return send(response, 200, await coach.reply(accountId, await readJson(request)));
   }
+  if (path === '/api/irishka/visits' && request.method === 'PUT') {
+    return send(response, 200, setVisit(await readJson(request)));
+  }
+  if (path === '/api/irishka/workout' && request.method === 'PUT') {
+    return send(response, 200, saveBuiltWorkout(await readJson(request)));
+  }
   if (path === '/api/state' && request.method === 'GET') {
     return send(response, 200, {
       ...workoutData(), demo,
       account: { profileId: session.account.profileId },
+      irishka: { attendance: attendance(), workout: builtWorkout(), muscleGroups: irishkaMuscleGroups },
       sets: db.prepare('SELECT * FROM sets ORDER BY recorded_at DESC, rowid DESC').all(),
       variants: db.prepare('SELECT * FROM variant_state').all(),
       notes: db.prepare('SELECT * FROM note_state').all()
