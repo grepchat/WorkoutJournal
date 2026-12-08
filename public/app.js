@@ -24,8 +24,6 @@ const iconPaths = {
   edit: '<path d="m15 5 4 4m-14 9 1-4L16 4a2.8 2.8 0 0 1 4 4L10 18l-5 1z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
-  lock: '<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/>',
-  logout: '<path d="M10 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5m5 4 5 5-5 5m-6-5h11"/>',
   activity: '<path d="M3 12h5l3-7 4 14 2-7h4"/>'
 };
 const icon = key => `<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[key]}</svg>`;
@@ -34,7 +32,7 @@ const e = value => String(value ?? '').replace(/[&<>"']/g, char => escapes[char]
 const number = value => value === null || value === undefined ? '—' : numbers.format(value);
 const weight = value => value === null || value === undefined ? '—' : `${number(value)} кг`;
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
-const preferenceKey = key => data.demo ? `training:${key}` : `training:${data.account.profileId}:${key}`;
+const preferenceKey = key => `training:${key}`;
 const readPreference = key => localStorage.getItem(preferenceKey(key));
 const remember = (key, value) => localStorage.setItem(preferenceKey(key), value);
 
@@ -44,7 +42,7 @@ let activeProgram;
 let activeDay;
 let page = 'workout';
 let detail;
-let coachSession;
+const coachChats = new Map();
 let requestInProgress = false;
 let refreshing = false;
 let noticeTimer;
@@ -86,31 +84,13 @@ function message(text) {
   if (text) noticeTimer = setTimeout(() => { notice.textContent = ''; }, 4200);
 }
 
-function showGuest(showForm = false) {
-  data = undefined;
-  coachSession = undefined;
-  if (dialog.open) dialog.close();
-  app.innerHTML = `<main class="login-grid"><section class="login-panel">
-    ${brand()}
-    <div class="login-copy"><span class="icon-box">${icon('lock')}</span><h1>Журнал тренировок</h1>
-    <p>${showForm ? 'Введи логин и пароль своего аккаунта.' : 'Личный журнал тренировок для двоих. Войди в аккаунт, чтобы открыть программу и записывать подходы.'}</p></div>
-    ${showForm ? `<form data-form="login" class="stack">
-      <label for="login">Логин</label><input type="text" name="login" id="login" required autocomplete="username" autocapitalize="none" spellcheck="false">
-      <label for="pass">Пароль</label><input type="password" name="password" id="pass" required autocomplete="current-password">
-      <button class="button primary">Войти</button><p class="form-error" aria-live="polite"></p>
-    </form><button class="text-button" data-action="guest">На главную</button>` : '<button class="button primary" data-action="sign-in">Войти</button>'}
-  </section></main>`;
-}
-
-async function start(useOwnProfile = false) {
+async function start() {
   try {
     data = await api('state');
-    activeProfile = useOwnProfile ? data.account.profileId : readPreference('profile') ?? data.account.profileId;
-    if (useOwnProfile) remember('profile', activeProfile);
+    activeProfile = readPreference('profile');
     selectDefaults();
     render();
-  } catch (error) {
-    if (error.status === 401) return showGuest();
+  } catch {
     app.innerHTML = `<main class="loading"><p>Не удалось подключиться к TrainingApp.</p><button class="button secondary" data-action="retry">Повторить</button></main>`;
   }
 }
@@ -136,8 +116,7 @@ function render() {
     ${brand()}${nav()}
     <div class="top-profile"><label class="profile-control"><span class="avatar ${person.id === 'irishka' ? 'pink' : ''}">${person.initial}</span>
       <select aria-label="Профиль" id="profile">${data.profiles.map(entry => `<option value="${entry.id}" ${entry.id === person.id ? 'selected' : ''}>${entry.name}</option>`).join('')}</select>${icon('down')}</label>
-      <button class="button subtle coach-trigger" data-action="open-coach">${icon('chat')} Тренер</button>
-      ${data.demo ? '' : `<button class="icon-button logout" data-action="logout" aria-label="Выйти" title="Выйти">${icon('logout')}</button>`}</div>
+      <button class="button subtle coach-trigger" data-action="open-coach">${icon('chat')} Тренер</button></div>
     </div></header><main class="shell" id="main">${body}</main>`;
 }
 
@@ -568,7 +547,9 @@ function openNote(note) {
 }
 
 async function openCoach() {
-  const coach = coachSession ??= { turns: [], draft: '' };
+  const profileId = profile().id;
+  if (!coachChats.has(profileId)) coachChats.set(profileId, { profileId, turns: [], draft: '' });
+  const coach = coachChats.get(profileId);
   detail = { coach };
   const loading = !coach.loading && !coach.sending;
   if (loading) {
@@ -578,9 +559,8 @@ async function openCoach() {
   showCoach(coach, true);
   if (!loading) return;
   try {
-    Object.assign(coach, await api('coach'));
-  } catch (error) {
-    if (error.status === 401 && coachSession === coach) return showGuest();
+    Object.assign(coach, await api(`coach/${profileId}`));
+  } catch {
     coach.error = 'Не удалось открыть переписку. Проверь подключение.';
   } finally {
     coach.loading = false;
@@ -597,9 +577,9 @@ function showCoach(coach, open = false) {
 }
 
 function renderCoach(coach) {
-  const person = profile();
   const profileName = id => data.profiles.find(entry => entry.id === id)?.name;
-  dialog.innerHTML = `${dialogHeader('Тренер', 'Фитнес-помощник')}
+  const name = profileName(coach.profileId);
+  dialog.innerHTML = `${dialogHeader('Тренер', name)}
     <div class="dialog-body coach-chat">
       <div class="coach-log" role="log" aria-label="Переписка">
         ${coach.loading ? '' : coach.turns.map(turn => `<div class="coach-turn">
@@ -612,8 +592,8 @@ function renderCoach(coach) {
         : coach.enabled ? `<form data-form="coach" class="stack">
             <label for="coach-question">Вопрос тренеру</label>
             <textarea id="coach-question" name="message" rows="3" maxlength="2000" required ${coach.sending ? 'disabled' : ''}>${e(coach.draft)}</textarea>
-            <label class="coach-attachment"><input type="checkbox" name="journal" ${coach.profileId === person.id ? 'checked' : ''} ${coach.sending ? 'disabled' : ''}>
-              Приложить последние подходы · ${e(person.name)}</label>
+            <label class="coach-attachment"><input type="checkbox" name="journal" ${coach.attachJournal ? 'checked' : ''} ${coach.sending ? 'disabled' : ''}>
+              Приложить последние подходы · ${e(name)}</label>
             <p class="muted coach-provider">Сообщения отправляются в GigaChat.</p>
             <button type="submit" class="button primary" ${coach.sending ? 'disabled' : ''}>${coach.sending ? 'Тренер отвечает…' : 'Отправить'}</button>
           </form>` : ''}
@@ -629,25 +609,26 @@ async function submitCoach(form) {
   const fields = new FormData(form);
   const question = fields.get('message').trim();
   coach.draft = question;
-  coach.profileId = fields.has('journal') ? profile().id : null;
+  coach.attachJournal = fields.has('journal');
   coach.error = '';
   if (!question) {
     coach.error = 'Введите вопрос тренеру.';
     showCoach(coach);
     return;
   }
-  const signature = JSON.stringify([question, coach.profileId]);
+  const signature = JSON.stringify([question, coach.attachJournal]);
   if (coach.pending?.signature !== signature) coach.pending = { signature, id: randomId() };
   coach.sending = true;
   showCoach(coach);
   try {
-    const turn = await api('coach', 'POST', { id: coach.pending.id, message: question, profileId: coach.profileId });
+    const turn = await api(`coach/${coach.profileId}`, 'POST', {
+      id: coach.pending.id, message: question, profileId: coach.attachJournal ? coach.profileId : null
+    });
     if (!coach.turns.some(entry => entry.id === turn.id)) coach.turns.push(turn);
     coach.draft = '';
-    coach.profileId = null;
+    coach.attachJournal = false;
     coach.pending = undefined;
   } catch (error) {
-    if (error.status === 401 && coachSession === coach) return showGuest();
     coach.error = error.status ? error.message : 'Нет связи с TrainingApp. Повтори отправку.';
   } finally {
     coach.sending = false;
@@ -812,11 +793,6 @@ document.addEventListener('submit', async event => {
   }
   try {
     switch (form.dataset.form) {
-      case 'login':
-        await api('login', 'POST', fields);
-        page = 'workout';
-        await start(true);
-        break;
       case 'exercise': {
         const values = { group: fields.group ?? null };
         if (detail.mode === 'existing') {
@@ -911,7 +887,6 @@ document.addEventListener('submit', async event => {
     }
   } catch (error) {
     formError(form, error);
-    if (error.status === 401 && form.dataset.form !== 'login') showGuest();
     if (error.status === 409) await recoverConflict(form);
     if (noteText && form.isConnected) form.querySelector('.form-error').scrollIntoView({ block: 'nearest' });
   } finally {
@@ -970,7 +945,6 @@ async function makeWorking(button) {
     renderDetail();
     feedback(`Рабочий вес обновлён · ${weight(result.working)}.`);
   } catch (error) {
-    if (error.status === 401) return showGuest();
     if (error.status === 409) {
       try {
         data = await api('state');
@@ -992,8 +966,6 @@ document.addEventListener('click', async event => {
   const { action, value } = button.dataset;
   switch (action) {
     case 'retry': await start(); break;
-    case 'guest': showGuest(); break;
-    case 'sign-in': showGuest(true); document.querySelector('#login').focus(); break;
     case 'page': page = value; render(); window.scrollTo(0, 0); break;
     case 'program': remember(`program:${profile().id}`, value); selectDefaults(); render(); break;
     case 'day': activeDay = value; remember(`day:${program().id}`, value); render(); break;
@@ -1023,10 +995,6 @@ document.addEventListener('click', async event => {
     case 'target': detail.target = !detail.target; renderDetail(); dialog.querySelector('[name="target"]')?.focus(); break;
     case 'working': await makeWorking(button); break;
     case 'close': dialog.close(); break;
-    case 'logout':
-      try { await api('logout', 'POST'); showGuest(); }
-      catch { message('Не удалось выйти. Проверь подключение.'); }
-      break;
   }
 });
 
@@ -1057,7 +1025,7 @@ document.addEventListener('change', event => {
     renderDetail();
     document.getElementById(id).focus();
   }
-  if (event.target.name === 'journal' && detail?.coach) detail.coach.profileId = event.target.checked ? profile().id : null;
+  if (event.target.name === 'journal' && detail?.coach) detail.coach.attachJournal = event.target.checked;
   if (event.target.id === 'edit-workout-group') {
     detail.workoutEditor.index = Number(event.target.value);
     renderDetail();
@@ -1104,19 +1072,13 @@ async function refresh() {
   try {
     const next = await api('state');
     if (generation !== stateGeneration || dialog.open || !data) return;
-    const accountChanged = next.account.profileId !== data.account.profileId;
     const changed = ['sets', 'variants', 'notes', 'profiles', 'irishka'].some(key => JSON.stringify(next[key]) !== JSON.stringify(data[key]));
-    if (accountChanged || changed) {
+    if (changed) {
       data = next;
-      if (accountChanged) {
-        coachSession = undefined;
-        activeProfile = readPreference('profile') ?? data.account.profileId;
-        selectDefaults();
-      }
       render();
     }
-  } catch (error) {
-    if (error.status === 401 && generation === stateGeneration) showGuest();
+  } catch {
+    // Keep the current view until a refresh succeeds.
   } finally {
     refreshing = false;
   }

@@ -67,7 +67,7 @@ select {
 .hero.hero-single { min-height: clamp(140px, 18vw, 220px); }
 .eyebrow { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-weight: 720; letter-spacing: .055em; text-transform: uppercase; font-size: .82rem; color: var(--accent); }
 .eyebrow span { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.hero h1, .page-heading h1, .login-copy h1 { font-size: clamp(2.05rem, 4.7vw, 4.15rem); line-height: 1.04; font-weight: 780; letter-spacing: -.062em; text-wrap: balance; }
+.hero h1, .page-heading h1 { font-size: clamp(2.05rem, 4.7vw, 4.15rem); line-height: 1.04; font-weight: 780; letter-spacing: -.062em; text-wrap: balance; }
 .hero p { color: #d1d6cb; margin-top: 12px; font-weight: 550; }
 .dashboard { display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 320px); gap: 25px; margin-top: 26px; align-items: start; }
 .workout-panel, .tile { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
@@ -182,7 +182,6 @@ summary { cursor: pointer; padding: 5px 0; font-weight: 700; }
 .icon-button { background: #252827; color: #e8eadf; padding: 8px; min-width: 44px; }
 .icon-button:hover, .button.secondary:hover { border-color: #7b856d; }
 .icon-button svg { width: 18px; }
-.icon-button.logout { background: transparent; color: var(--muted); }
 .button:disabled { opacity: .65; }
 
 dialog { width: min(92vw, 585px); max-height: 88dvh; max-width: none; padding: 0; background: var(--panel); color: var(--ink); border: 1px solid #43483d; border-radius: 18px; overscroll-behavior: contain; }
@@ -237,13 +236,6 @@ body:has(dialog[open]) { overflow: hidden; }
 .technique .section-head { margin-bottom: 6px; }
 
 .loading { display: grid; align-content: center; justify-items: center; min-height: 60vh; padding: 24px; text-align: center; gap: 12px; }
-.login-grid { display: grid; place-items: center; min-height: 100svh; padding: 24px; background: linear-gradient(90deg, #101112 20%, #10111266), url('/gym.jpg') center / cover; }
-.login-panel { width: min(100%, 460px); padding: clamp(20px, 5vw, 35px); border-radius: 18px; background: #17191a; border: 1px solid var(--line); }
-.login-copy { margin: 30px 0 22px; }
-.login-copy h1 { font-size: clamp(1.9rem, 5vw, 2.9rem); margin: 12px 0; }
-.login-copy p { color: var(--muted); line-height: 1.5; }
-.login-panel .button.primary { width: 100%; }
-.login-panel input + label { margin-top: 5px; }
 .notice { position: fixed; z-index: 5; left: 50%; bottom: 20px; transform: translateX(-50%); width: max-content; max-width: 90vw; padding: 10px 14px; border-radius: 9px; background: #31392b; border: 1px solid #646f56; }
 .notice:empty { display: none; }
 
@@ -263,7 +255,6 @@ body:has(dialog[open]) { overflow: hidden; }
   .top-profile .avatar { width: 23px; height: 23px; left: 6px; }
   .coach-trigger { padding-inline: 8px; }
   .coach-trigger svg { display: none; }
-  .icon-button.logout { min-width: 40px; }
 }
 
 @media (max-width: 690px) {

@@ -106,6 +106,7 @@ function userMessage({ question, journal }) {
 }
 
 export function createCoach(db, { attachJournal, generate }) {
+  // The legacy account_id column already stores the corresponding profile ID.
   db.exec(`
     CREATE TABLE IF NOT EXISTS coach_turns (
       account_id TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL,
@@ -119,16 +120,16 @@ export function createCoach(db, { attachJournal, generate }) {
   let responding = false;
 
   return {
-    history(accountId) {
-      return { enabled: Boolean(generate), turns: history.all(accountId) };
+    history(historyProfileId) {
+      return { enabled: Boolean(generate), turns: history.all(historyProfileId) };
     },
-    async reply(accountId, { id, message, profileId = null }) {
+    async reply(historyProfileId, { id, message, profileId = null }) {
       const question = typeof message === 'string' ? message.trim() : '';
       if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) || !question || question.length > 2000) {
         throw new CoachError(400, 'Введите вопрос длиной до 2000 символов.');
       }
       if (profileId !== null && typeof profileId !== 'string') throw new CoachError(400, 'Некорректный профиль.');
-      const existing = find.get(accountId, id);
+      const existing = find.get(historyProfileId, id);
       if (existing) {
         if (existing.question !== question || existing.profileId !== profileId) {
           throw new CoachError(409, 'Этот вопрос уже сохранён с другим текстом или профилем.');
@@ -138,13 +139,13 @@ export function createCoach(db, { attachJournal, generate }) {
       if (!generate) throw new CoachError(503, 'Тренер пока не подключён.');
       if (responding) throw new CoachError(429, 'Тренер уже отвечает на другой вопрос. Повтори отправку чуть позже.');
       const journal = profileId === null ? null : attachJournal(profileId);
-      const context = recent.all(accountId).reverse().flatMap(turn => [
+      const context = recent.all(historyProfileId).reverse().flatMap(turn => [
         userMessage(turn), { role: 'assistant', content: turn.answer }
       ]);
       responding = true;
       try {
         const answer = await generate([{ role: 'system', content: coachPrompt }, ...context, userMessage({ question, journal })]);
-        insert.run(accountId, id, question, answer, profileId);
+        insert.run(historyProfileId, id, question, answer, profileId);
         return { id, question, answer, profileId };
       } finally {
         responding = false;

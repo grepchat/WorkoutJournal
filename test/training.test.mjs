@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -18,7 +17,7 @@ test('импорт сохраняет оригиналы, варианты и д
     assert.equal(profiles[index].source, original);
   }
   assert.deepEqual(profiles.map(person => person.programs.map(plan => plan.days.map(day => day.items.length))), [
-    [[13, 20, 32, 9], [64]], [[6, 6, 6]]
+    [[13, 20, 32, 11], [64]], [[6, 6, 6]]
   ]);
   assert.deepEqual(exercises['me-split-9'].variants.map(({ working, target }) => [working, target]), [
     [110, 115], [95, 100], [90, 95], [75, 80]
@@ -41,7 +40,8 @@ test('импорт сохраняет оригиналы, варианты и д
     [['me-split-9', 'Грудь'], ['me-split-46', 'Трицепс']],
     [['me-split-67', 'Спина'], ['me-split-104', 'Бицепс'], ['me-split-135', 'Предплечья']],
     [['me-split-148', 'Ноги'], ['me-split-215', 'Плечи'], ['me-split-245', 'Пресс'], ['me-split-268', 'Шея']],
-    [['me-split-272', 'Кардио'], ['me-mobility-knee-lift', 'Поясница и тазобедренные']]
+    [['me-split-272', 'Кардио'], ['me-mobility-knee-lift', 'Поясница и тазобедренные'],
+      ['me-shoulder-warmup-external-rotation-at-side', 'Разминка плеч']]
   ]);
   assert.equal(exercises['me-split-31'].title, 'Сведение рук в тренажёре («бабочка»)');
   assert.equal(exercises['me-split-156'].title, 'Гакк-приседания');
@@ -98,11 +98,9 @@ test('график берёт лучший вес за день при точн�
   assert.deepEqual(bestPerDay(sets, 12), []);
 });
 
-const me = { login: 'owner', password: 'a1t' };
-const irishka = { login: 'irishka', password: 'b2s' };
 const proxyOrigin = 'https://training.example.test';
 
-test('тренер запоминает переписку по аккаунту и добавляет подходы только к выбранному вопросу', async () => {
+test('тренер запоминает переписку по профилю и добавляет подходы только к выбранному вопросу', async () => {
   const db = new DatabaseSync(':memory:');
   const sent = [];
   try {
@@ -151,8 +149,6 @@ test('GigaChat использует только Ultra для физлиц и п
 async function serve(db, originSetting) {
   const child = spawn(process.execPath, ['server.mjs'], {
     env: { ...process.env, TRAINING_HOST: '\t127.0.0.1 ', TRAINING_PORT: '0', TRAINING_DEMO: '0',
-      TRAINING_ME_LOGIN: me.login, TRAINING_ME_PASSWORD: me.password,
-      TRAINING_IRISHKA_LOGIN: irishka.login, TRAINING_IRISHKA_PASSWORD: irishka.password,
       TRAINING_DB: db, TRAINING_HTTPS: '1', TRAINING_ORIGIN: originSetting, TRAINING_GIGACHAT_KEY: '' },
     stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true
   });
@@ -171,17 +167,16 @@ async function serve(db, originSetting) {
 }
 
 function client(origin, initialCookie = '') {
-  let cookie = initialCookie;
   return async (path, method = 'GET', data, from = proxyOrigin) => {
     const response = await fetch(`${origin}/api/${path}`, {
-      method, headers: { origin: from, cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+      method, headers: { origin: from, ...(initialCookie ? { cookie: initialCookie } : {}),
+        'Content-Type': 'application/json' }, body: JSON.stringify(data)
     });
-    if (response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0];
-    return { status: response.status, body: await response.json(), cookie };
+    return { status: response.status, body: await response.json(), cookie: response.headers.get('set-cookie') };
   };
 }
 
-test('два аккаунта ведут оба профиля и открывают журнал предыдущей версии', { timeout: 15000 }, async () => {
+test('оба профиля и записи предыдущей версии доступны без входа', { timeout: 15000 }, async () => {
   const folder = await mkdtemp(join(tmpdir(), 'training-test-'));
   const db = join(folder, 'test.sqlite');
   let server;
@@ -194,6 +189,7 @@ test('два аккаунта ведут оба профиля и открыва
     ];
     const formerCustomId = `me-custom-${'0'.repeat(32)}`;
     const oldToken = 'c'.repeat(64);
+    const oldQuestion = { id: '9'.repeat(32), message: 'Как делать планку?' };
     const oldDb = new DatabaseSync(db);
     try {
       oldDb.exec(`
@@ -209,7 +205,7 @@ test('два аккаунта ведут оба профиля и открыва
         previousSet.id, previousSet.variantId, previousSet.weight, previousSet.reps, '2026-01-01T00:00:00.000Z'
       );
       oldDb.prepare('INSERT INTO sessions VALUES (?, ?)').run(
-        createHmac('sha256', 'test-only-old-passphrase').update(oldToken).digest('hex'), Date.now() + 86_400_000
+        oldToken, Date.now() + 86_400_000
       );
       oldDb.prepare('INSERT INTO sets VALUES (?, ?, ?, ?, ?)').run(
         formerFullSet.id, formerFullSet.variantId, formerFullSet.weight, formerFullSet.reps, '2026-01-02T00:00:00.000Z'
@@ -224,6 +220,8 @@ test('два аккаунта ведут оба профиля и открыва
       oldDb.prepare('INSERT INTO day_exercises VALUES (?, ?, ?, ?)').run('0'.repeat(32), 'full-me-4', formerCustomId, null);
       oldDb.prepare('INSERT INTO day_exercises VALUES (?, ?, ?, ?)').run('3'.repeat(32), 'full-me-2', 'me-split-9', null);
       oldDb.prepare('INSERT INTO day_exercises VALUES (?, ?, ?, ?)').run('8'.repeat(32), 'split-5', 'me-split-9', null);
+      const oldCoach = createCoach(oldDb, { generate: async () => 'Старая подсказка' });
+      await oldCoach.reply('me', oldQuestion);
     } finally {
       oldDb.close();
     }
@@ -232,22 +230,22 @@ test('два аккаунта ведут оба профиля и открыва
     const second = client(server.origin);
     const lift = 'irishka-full-13-2';
     const entry = { id: 'a'.repeat(32), variantId: lift, weight: 37.5, reps: 12 };
-    assert.equal((await first('state')).status, 401);
-    assert.equal((await first('irishka/visits', 'PUT', { date: '2026-01-02', present: true })).status, 401);
-    assert.equal((await first('irishka/workout', 'PUT', { ids: [], revision: 0 })).status, 401);
-    assert.equal((await first('coach')).status, 401);
-    assert.equal((await first('sets', 'POST', entry)).status, 401);
-    assert.equal((await client(server.origin, `training_session=${oldToken}`)('state')).status, 401);
-    assert.equal((await first('login', 'POST', me, 'https://example.invalid')).status, 403);
-    assert.equal((await first('login', 'POST', { password: 'test-only-old-passphrase' })).status, 401);
-    assert.equal((await first('login', 'POST', { ...me, password: irishka.password })).status, 401);
-    const firstLogin = await first('login', 'POST', me);
-    assert.equal(firstLogin.status, 200);
-    assert.equal((await second('login', 'POST', irishka)).status, 200);
-    assert.equal((await first('state')).body.account.profileId, 'me');
-    assert.equal((await second('state')).body.account.profileId, 'irishka');
-    assert.deepEqual((await first('coach')).body, { enabled: false, turns: [] });
-    assert.equal((await first('coach', 'POST', { id: '0'.repeat(32), message: 'Как делать планку?' })).status, 503);
+    const initialState = await first('state');
+    assert.equal(initialState.status, 200);
+    assert.equal(initialState.cookie, null);
+    assert.deepEqual(initialState.body.profiles.map(profile => profile.id), ['me', 'irishka']);
+    assert.equal((await second('state')).status, 200);
+    assert.equal((await client(server.origin, `training_session=${oldToken}`)('state')).status, 200);
+    assert.equal((await first('sets', 'POST', entry, 'https://example.invalid')).status, 403);
+    assert.equal((await first('login', 'POST', {})).status, 404);
+    assert.equal((await first('logout', 'POST')).status, 404);
+    assert.deepEqual((await first('coach/me')).body, {
+      enabled: false, turns: [{ id: oldQuestion.id, question: oldQuestion.message, answer: 'Старая подсказка', profileId: null }]
+    });
+    assert.deepEqual((await second('coach/irishka')).body, { enabled: false, turns: [] });
+    assert.equal((await first('coach/unknown')).status, 404);
+    assert.equal((await first('coach/me', 'POST', oldQuestion)).status, 200);
+    assert.equal((await first('coach/irishka', 'POST', oldQuestion)).status, 503);
 
     assert.equal((await first('sets', 'POST', entry)).status, 200);
     assert.equal((await first('sets', 'POST', entry)).status, 200);
@@ -278,6 +276,9 @@ test('два аккаунта ведут оба профиля и открыва
     const saturday = before.profiles[0].programs[0].days.find(day => day.id === 'split-5');
     assert.equal(saturday.items[2].id, 'me-split-9');
     assert.equal(saturday.items[3].group, 'Поясница и тазобедренные');
+    const warmup = saturday.items.slice(-2);
+    assert.equal(warmup[0].group, 'Разминка плеч');
+    assert.ok(warmup.every(item => !item.loggable && before.exercises[item.id].text.includes('90°')));
     assert.equal((await first('days/split-5/exercises', 'POST', { id: '8'.repeat(32), exerciseId: 'me-split-9' })).status, 200);
     for (const set of previousIrishkaSets) {
       assert.ok(before.sets.some(row => row.id === set.id && row.variant_id === set.variantId));
@@ -346,17 +347,18 @@ test('два аккаунта ведут оба профиля и открыва
     assert.equal(addedToEmpty.status, 200);
     assert.deepEqual(irishkaWednesday(addedToEmpty.body).items.map(item => item.id), [addedToEmpty.body.exerciseId]);
 
-    assert.equal((await second('logout', 'POST')).status, 200);
-    assert.equal((await second('state')).status, 401);
-    assert.equal((await first('state')).status, 200);
+    const reorderedSaturday = [...saturday.items.slice(0, -2), ...warmup.toReversed()].map(item => item.id);
+    assert.equal((await writeLayout(second, saturday, reorderedSaturday)).status, 200);
 
     await server.stop();
     server = await serve(db, new URL(proxyOrigin).host);
-    const restarted = client(server.origin, firstLogin.cookie);
+    const restarted = client(server.origin);
     const reopened = await restarted('state');
     assert.equal(reopened.status, 200);
-    assert.equal((await restarted('login', 'POST', me)).status, 200);
     const after = reopened.body;
+    const finalSaturday = after.profiles[0].programs[0].days.find(day => day.id === 'split-5');
+    assert.deepEqual(finalSaturday.items.map(item => item.id), reorderedSaturday);
+    assert.equal(finalSaturday.items.at(-2).group, 'Разминка плеч');
     assert.deepEqual(after.irishka.attendance.dates, [visit.date]);
     assert.deepEqual(after.irishka.workout, { ids: reordered, revision: 2 });
     assert.equal(after.sets.find(set => set.id === entry.id).weight, 37.5);

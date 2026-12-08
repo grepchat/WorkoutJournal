@@ -1,4 +1,3 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -29,25 +28,6 @@ function readPublicOrigin() {
   return url.origin;
 }
 
-const normalizeLogin = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
-const credential = (login, password) => createHash('sha256').update(JSON.stringify([login, password])).digest();
-const demoAccount = { profileId: 'me' };
-const accounts = demo ? [] : configureAccounts();
-
-function configureAccounts() {
-  const logins = [process.env.TRAINING_ME_LOGIN ?? 'me', process.env.TRAINING_IRISHKA_LOGIN ?? 'irishka'].map(normalizeLogin);
-  const passwords = [process.env.TRAINING_ME_PASSWORD, process.env.TRAINING_IRISHKA_PASSWORD];
-  if (logins.some(login => !/^[a-z0-9][a-z0-9._-]{1,47}$/.test(login)) || logins[0] === logins[1]) {
-    throw new Error('Укажи два разных логина. Допустимы 2–48 латинских букв, цифр, точек, дефисов и знаков подчёркивания.');
-  }
-  if (passwords.some(password => Array.from(password ?? '').length < 3) || passwords[0] === passwords[1]) {
-    throw new Error('Укажи два разных пароля от 3 символов в TRAINING_ME_PASSWORD и TRAINING_IRISHKA_PASSWORD.');
-  }
-  return ['me', 'irishka'].map((profileId, index) => ({
-    profileId, login: logins[index], credential: credential(logins[index], passwords[index])
-  }));
-}
-
 const dbPath = demo ? ':memory:' : resolve(process.env.TRAINING_DB ?? 'data/training.sqlite');
 if (!demo) mkdirSync(dirname(dbPath), { recursive: true });
 const db = new DatabaseSync(dbPath);
@@ -63,9 +43,6 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS note_state (
     id TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS sessions (
-    token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS custom_exercises (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, technique TEXT NOT NULL, target REAL
@@ -114,12 +91,6 @@ const files = new Map([
   ['/gym.jpg', ['gym.jpg', 'image/jpeg']]
 ].map(([url, [file, type]]) => [url, { type, contents: readFileSync(new URL(`public/${file}`, import.meta.url)) }]));
 
-const sessionLength = 30 * 24 * 60 * 60;
-const loginAttempts = new Map();
-const unknownCredential = randomBytes(32);
-const hashToken = (account, token) => createHmac('sha256', account.credential).update(`${account.profileId}.${token}`).digest('hex');
-const sessionCookie = (value, age) => `training_session=${value}; Max-Age=${age}; Path=/; HttpOnly; SameSite=Strict${httpsOnly ? '; Secure' : ''}`;
-
 class RequestError extends Error {
   constructor(status, message) {
     super(message);
@@ -127,8 +98,8 @@ class RequestError extends Error {
   }
 }
 
-function send(response, status, data, headers = {}) {
-  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
+function send(response, status, data) {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(data));
 }
 
@@ -153,43 +124,6 @@ async function readJson(request) {
     throw new RequestError(400, 'Неверный формат записи.');
   }
   throw new RequestError(400, 'Ожидается объект.');
-}
-
-async function login(request, response) {
-  const ip = request.socket.remoteAddress;
-  const body = await readJson(request);
-  const now = Date.now();
-  for (const [address, record] of loginAttempts) {
-    if (record.until <= now) loginAttempts.delete(address);
-  }
-  const record = loginAttempts.get(ip) ?? { count: 0, until: now + 60_000 };
-  if (record.count >= 8) throw new RequestError(429, 'Слишком много попыток. Попробуй через минуту.');
-  const login = normalizeLogin(body.login);
-  const password = typeof body.password === 'string' ? body.password : '';
-  const account = accounts.find(entry => entry.login === login);
-  const valid = timingSafeEqual(credential(login, password), account?.credential ?? unknownCredential);
-  if (!valid || !account) {
-    record.count++;
-    loginAttempts.set(ip, record);
-    throw new RequestError(401, 'Неверный логин или пароль.');
-  }
-  loginAttempts.delete(ip);
-  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
-  const token = randomBytes(32).toString('hex');
-  db.prepare('INSERT INTO sessions VALUES (?, ?)').run(hashToken(account, token), now + sessionLength * 1_000);
-  send(response, 200, { ok: true }, { 'Set-Cookie': sessionCookie(`${account.profileId}.${token}`, sessionLength) });
-}
-
-function signedInSession(request) {
-  if (demo) return { account: demoAccount };
-  const match = request.headers.cookie?.match(/(?:^|;\s*)training_session=([a-z]+)\.([a-f0-9]{64})(?:;|$)/);
-  if (!match) return null;
-  const [, profileId, token] = match;
-  const account = accounts.find(entry => entry.profileId === profileId);
-  if (!account) return null;
-  const tokenHash = hashToken(account, token);
-  const session = db.prepare('SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?').get(tokenHash, Date.now());
-  return session ? { account, tokenHash } : null;
 }
 
 function validWeight(weight) {
@@ -449,17 +383,12 @@ async function api(request, response, path) {
     const origin = publicOrigin ?? `http://${request.headers.host}`;
     if (request.headers.origin !== origin) throw new RequestError(403, 'Запрос должен быть отправлен из TrainingApp.');
   }
-  if (path === '/api/login' && request.method === 'POST') return login(request, response);
-  const session = signedInSession(request);
-  if (!session) throw new RequestError(401, 'Войди, чтобы открыть тренировки.');
-  if (path === '/api/logout' && request.method === 'POST') {
-    if (session.tokenHash) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(session.tokenHash);
-    return send(response, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
-  }
-  if (path === '/api/coach') {
-    const accountId = session.account.profileId;
-    if (request.method === 'GET') return send(response, 200, coach.history(accountId));
-    if (request.method === 'POST') return send(response, 200, await coach.reply(accountId, await readJson(request)));
+  const coachMatch = path.match(/^\/api\/coach\/([\w-]+)$/);
+  if (coachMatch) {
+    const [, profileId] = coachMatch;
+    if (!profiles.some(profile => profile.id === profileId)) throw new RequestError(404, 'Профиль не найден.');
+    if (request.method === 'GET') return send(response, 200, coach.history(profileId));
+    if (request.method === 'POST') return send(response, 200, await coach.reply(profileId, await readJson(request)));
   }
   if (path === '/api/irishka/visits' && request.method === 'PUT') {
     return send(response, 200, setVisit(await readJson(request)));
@@ -469,8 +398,7 @@ async function api(request, response, path) {
   }
   if (path === '/api/state' && request.method === 'GET') {
     return send(response, 200, {
-      ...workoutData(), demo,
-      account: { profileId: session.account.profileId },
+      ...workoutData(),
       irishka: { attendance: attendance(), workout: builtWorkout(), muscleGroups: irishkaMuscleGroups },
       sets: db.prepare('SELECT * FROM sets ORDER BY recorded_at DESC, rowid DESC').all(),
       variants: db.prepare('SELECT * FROM variant_state').all(),

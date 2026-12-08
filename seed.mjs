@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { irishkaTechnique, saturdayMobility } from './technique.mjs';
+import { irishkaTechnique, saturdayMobility, saturdayShoulderWarmup } from './technique.mjs';
 
 const notes = ['TrainingApp_1.txt', 'Training_app2.txt'].map(file =>
   readFileSync(new URL(file, import.meta.url), 'utf8')
@@ -78,10 +78,16 @@ const split = splitDays.map(([index, title, rows]) => {
     return { id, links: [], loggable, group: splitGroups[from] };
   });
   if (index === 5) {
-    for (const [position, [key, title, text]] of saturdayMobility.entries()) {
-      const id = add(0, `mobility-${key}`, title, text);
-      exercises[id].loggable = false;
-      items.push({ id, links: [], loggable: false, group: position === 0 ? 'Поясница и тазобедренные' : undefined });
+    const groups = [
+      ['Поясница и тазобедренные', 'mobility', saturdayMobility],
+      ['Разминка плеч', 'shoulder-warmup', saturdayShoulderWarmup]
+    ];
+    for (const [group, prefix, entries] of groups) {
+      for (const [position, [key, title, text]] of entries.entries()) {
+        const id = add(0, `${prefix}-${key}`, title, text);
+        exercises[id].loggable = false;
+        items.push({ id, links: [], loggable: false, group: position === 0 ? group : undefined });
+      }
     }
   }
   return makeDay('split', index, title, items);
