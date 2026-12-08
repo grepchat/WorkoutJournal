@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "TrainingApp",
-  "short_name": "TrainingApp",
+  "name": "WorkoutJournal",
+  "short_name": "WorkoutJournal",
   "lang": "ru",
   "start_url": "/",
   "scope": "/",

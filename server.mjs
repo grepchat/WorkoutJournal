@@ -381,7 +381,7 @@ function writeVariant(previous, working, target, revision) {
 async function api(request, response, path) {
   if (request.method === 'POST' || request.method === 'PUT') {
     const origin = publicOrigin ?? `http://${request.headers.host}`;
-    if (request.headers.origin !== origin) throw new RequestError(403, 'Запрос должен быть отправлен из TrainingApp.');
+    if (request.headers.origin !== origin) throw new RequestError(403, 'Запрос должен быть отправлен из WorkoutJournal.');
   }
   const coachMatch = path.match(/^\/api\/coach\/([\w-]+)$/);
   if (coachMatch) {
@@ -486,5 +486,5 @@ createServer(async (request, response) => {
     send(response, error.status ?? 500, { error: error.status ? error.message : 'Ошибка сервера. Попробуй ещё раз.' });
   }
 }).listen(port, host, function () {
-  console.log(`TrainingApp: http://${host}:${this.address().port}${demo ? ' (демо)' : ''}`);
+  console.log(`WorkoutJournal: http://${host}:${this.address().port}${demo ? ' (демо)' : ''}`);
 });

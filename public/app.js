@@ -91,12 +91,12 @@ async function start() {
     selectDefaults();
     render();
   } catch {
-    app.innerHTML = `<main class="loading"><p>Не удалось подключиться к TrainingApp.</p><button class="button secondary" data-action="retry">Повторить</button></main>`;
+    app.innerHTML = `<main class="loading"><p>Не удалось подключиться к WorkoutJournal.</p><button class="button secondary" data-action="retry">Повторить</button></main>`;
   }
 }
 
 function brand() {
-  return `<div class="brand"><span class="brand-mark">${icon('lift')}</span><span>Training<span class="accent">App</span></span></div>`;
+  return `<div class="brand"><span class="brand-mark">${icon('lift')}</span><span>Workout<span class="accent">Journal</span></span></div>`;
 }
 
 function nav() {
@@ -629,7 +629,7 @@ async function submitCoach(form) {
     coach.attachJournal = false;
     coach.pending = undefined;
   } catch (error) {
-    coach.error = error.status ? error.message : 'Нет связи с TrainingApp. Повтори отправку.';
+    coach.error = error.status ? error.message : 'Нет связи с WorkoutJournal. Повтори отправку.';
   } finally {
     coach.sending = false;
     showCoach(coach);
