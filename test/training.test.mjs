@@ -17,7 +17,7 @@ test('импорт сохраняет оригиналы, варианты и д
     assert.equal(profiles[index].source, original);
   }
   assert.deepEqual(profiles.map(person => person.programs.map(plan => plan.days.map(day => day.items.length))), [
-    [[13, 20, 32, 11], [64]], [[6, 6, 6]]
+    [[13, 20, 32, 12], [64]], [[6, 6, 6]]
   ]);
   assert.deepEqual(exercises['me-split-9'].variants.map(({ working, target }) => [working, target]), [
     [110, 115], [95, 100], [90, 95], [75, 80]
@@ -276,9 +276,11 @@ test('оба профиля и записи предыдущей версии д
     const saturday = before.profiles[0].programs[0].days.find(day => day.id === 'split-5');
     assert.equal(saturday.items[2].id, 'me-split-9');
     assert.equal(saturday.items[3].group, 'Поясница и тазобедренные');
-    const warmup = saturday.items.slice(-2);
+    const warmup = saturday.items.slice(-3);
     assert.equal(warmup[0].group, 'Разминка плеч');
     assert.ok(warmup.every(item => !item.loggable && before.exercises[item.id].text.includes('90°')));
+    assert.equal(warmup.at(-1).id, 'me-shoulder-warmup-external-rotation-dumbbell');
+    assert.match(before.exercises[warmup.at(-1).id].title, /^С гантелями/);
     assert.equal((await first('days/split-5/exercises', 'POST', { id: '8'.repeat(32), exerciseId: 'me-split-9' })).status, 200);
     for (const set of previousIrishkaSets) {
       assert.ok(before.sets.some(row => row.id === set.id && row.variant_id === set.variantId));
@@ -347,7 +349,7 @@ test('оба профиля и записи предыдущей версии д
     assert.equal(addedToEmpty.status, 200);
     assert.deepEqual(irishkaWednesday(addedToEmpty.body).items.map(item => item.id), [addedToEmpty.body.exerciseId]);
 
-    const reorderedSaturday = [...saturday.items.slice(0, -2), ...warmup.toReversed()].map(item => item.id);
+    const reorderedSaturday = [...saturday.items.slice(0, -warmup.length), ...warmup.toReversed()].map(item => item.id);
     assert.equal((await writeLayout(second, saturday, reorderedSaturday)).status, 200);
 
     await server.stop();
@@ -358,7 +360,7 @@ test('оба профиля и записи предыдущей версии д
     const after = reopened.body;
     const finalSaturday = after.profiles[0].programs[0].days.find(day => day.id === 'split-5');
     assert.deepEqual(finalSaturday.items.map(item => item.id), reorderedSaturday);
-    assert.equal(finalSaturday.items.at(-2).group, 'Разминка плеч');
+    assert.equal(finalSaturday.items.at(-warmup.length).group, 'Разминка плеч');
     assert.deepEqual(after.irishka.attendance.dates, [visit.date]);
     assert.deepEqual(after.irishka.workout, { ids: reordered, revision: 2 });
     assert.equal(after.sets.find(set => set.id === entry.id).weight, 37.5);
