@@ -1,0 +1,43 @@
+name: workout-journal
+
+services:
+  app:
+    build: .
+    environment:
+      TRAINING_HTTPS: "1"
+      TRAINING_ORIGIN: "https://${DEPLOY_DOMAIN:?Set DEPLOY_DOMAIN}"
+      TRAINING_GIGACHAT_KEY: "${TRAINING_GIGACHAT_KEY:-}"
+    volumes:
+      - training-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(response => { process.exit(response.ok ? 0 : 1) }).catch(() => { process.exit(1) })"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  traefik:
+    image: traefik:v3.7.21
+    command:
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:?Set ACME_EMAIL}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+    environment:
+      DEPLOY_DOMAIN: "${DEPLOY_DOMAIN:?Set DEPLOY_DOMAIN}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./traefik:/etc/traefik/dynamic:ro
+      - certificates:/letsencrypt
+    restart: unless-stopped
+
+volumes:
+  training-data:
+  certificates:

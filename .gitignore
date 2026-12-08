@@ -1,6 +1,7 @@
 data/
 .env
 .env.local
+.env.deploy
 node_modules/
 *.log
 *.mp4

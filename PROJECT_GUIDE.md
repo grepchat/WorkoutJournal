@@ -50,6 +50,22 @@ npm start
 
 [Настройка Node.js](https://docs.amvera.ru/applications/environments/nodejs-server.html) · [SQLite на постоянном диске](https://docs.amvera.ru/databases/sqlite.html) · [Git и развёртывание](https://docs.amvera.ru/applications/git/secondary-origin.html)
 
+## Развёртывание на VPS
+
+1. Установи Docker Engine с плагином Docker Compose и `curl`. Направь DNS-запись домена на VPS и открой входящие TCP-порты 80 и 443. Traefik использует порт 80 для проверки домена Let’s Encrypt и перенаправляет HTTP на HTTPS.
+2. Получи версию проекта для развёртывания на VPS. В корне проекта скопируй `.env.deploy.example` в `.env.deploy`. Укажи публичное имя хоста без `https://` в `DEPLOY_DOMAIN` и контактный email в `ACME_EMAIL`. Для тренера можно добавить `TRAINING_GIGACHAT_KEY`.
+3. Запусти скрипт из каталога проекта.
+
+   ```bash
+   ./deploy.sh
+   ```
+
+   Скрипт проверяет конфигурацию Compose, собирает образ, ждёт готовности приложения и проверяет публичный HTTPS-адрес. При ошибке HTTPS проверь DNS и журнал прокси командой `docker compose --env-file .env.deploy logs traefik`.
+
+4. Для обновления получи новую версию кода и снова запусти `./deploy.sh`. Том `training-data` хранит SQLite по пути `/data/training.sqlite`, а том `certificates` хранит сертификаты Traefik. Compose сохраняет оба тома при пересоздании контейнеров. Команда `docker compose --env-file .env.deploy down -v` удаляет эти тома.
+
+Открой публичный HTTPS-адрес, запиши подход и пересоздай контейнер приложения командой `docker compose --env-file .env.deploy up -d --force-recreate app`. Открой тот же профиль и проверь запись. Доступ к публичному адресу даёт доступ к данным обоих профилей.
+
 ## Переезд на другой сервер
 
 1. Разверни код из Git на Node.js 22.16 или новее. Для запуска используется `npm start`. Настрой переменные окружения по `.env.example` и укажи новый публичный адрес в `TRAINING_ORIGIN`, если приложение работает за HTTPS-прокси. Ключ тренера задаётся на сервере через `TRAINING_GIGACHAT_KEY`.
