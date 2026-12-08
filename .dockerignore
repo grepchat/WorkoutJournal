@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!server.mjs
+!coach.mjs
+!seed.mjs
+!technique.mjs
+!giga-ca.pem
+!TrainingApp_1.txt
+!Training_app2.txt
+!public/
+!public/**

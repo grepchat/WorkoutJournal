@@ -1,0 +1,14 @@
+http:
+  routers:
+    workout-journal:
+      rule: 'Host(`{{ env "DEPLOY_DOMAIN" }}`)'
+      entryPoints:
+        - websecure
+      service: workout-journal
+      tls:
+        certResolver: letsencrypt
+  services:
+    workout-journal:
+      loadBalancer:
+        servers:
+          - url: http://app:3000
