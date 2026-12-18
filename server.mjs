@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { exercises, formerFullBodyDays, fullBodyWorkout, irishkaMuscleGroups, profiles } from './seed.mjs';
 import { CoachError, createCoach, createGigaChat } from './coach.mjs';
+import { weightStep } from './weight-progression.mjs';
 
 const host = process.env.TRAINING_HOST?.trim() || '127.0.0.1';
 const port = Number(process.env.TRAINING_PORT ?? 3000);
@@ -126,9 +127,8 @@ async function readJson(request) {
   throw new RequestError(400, 'Ожидается объект.');
 }
 
-function validWeight(weight) {
-  return Number.isFinite(weight) && weight >= 0 && weight <= 2000;
-}
+const maxWeight = 2000;
+const validWeight = weight => Number.isFinite(weight) && weight >= 0 && weight <= maxWeight;
 
 function attendance() {
   return { today: moscowDate.format(new Date()), dates: db.prepare('SELECT visit_date FROM irishka_visits ORDER BY visit_date DESC').all().map(row => row.visit_date) };
@@ -439,7 +439,11 @@ async function api(request, response, path) {
     const entry = db.prepare('SELECT * FROM sets WHERE id = ?').get(workingMatch[1]);
     if (!entry) throw new RequestError(404, 'Подход не найден.');
     const previous = variantState(entry.variant_id);
-    return send(response, 200, writeVariant(previous, entry.weight, previous.target, revision));
+    const step = weightStep(entry.variant_id, entry.weight);
+    const target = step !== 0 && entry.weight !== previous.working
+      ? Math.min(maxWeight, Math.max(0, entry.weight + step))
+      : previous.target;
+    return send(response, 200, writeVariant(previous, entry.weight, target, revision));
   }
   const noteMatch = path.match(/^\/api\/notes\/([\w-]+)$/);
   if (noteMatch && request.method === 'PUT') {

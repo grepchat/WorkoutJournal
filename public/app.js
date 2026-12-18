@@ -943,7 +943,8 @@ async function makeWorking(button) {
     upsert(data.variants, result);
     render();
     renderDetail();
-    feedback(`Рабочий вес обновлён · ${weight(result.working)}.`);
+    const goal = result.target === null ? '' : ` Цель — ${weight(result.target)}.`;
+    feedback(`Рабочий вес — ${weight(result.working)}.${goal}`);
   } catch (error) {
     if (error.status === 409) {
       try {

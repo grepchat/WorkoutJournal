@@ -287,10 +287,39 @@ test('оба профиля и записи предыдущей версии д
       assert.equal((await first('sets', 'POST', { ...set, id: '7'.repeat(32) })).status, 404);
     }
 
-    assert.equal((await first(`sets/${entry.id}/working`, 'PUT', { revision: 0 })).body.working, 37.5);
-    assert.equal((await second(`sets/${previousSet.id}/working`, 'PUT', { revision: 0 })).body.working, 115);
+    assert.deepEqual((await first(`sets/${entry.id}/working`, 'PUT', { revision: 0 })).body,
+      { id: lift, working: 37.5, target: 42.5, revision: 1 });
+    const hammerVariant = previousSet.variantId;
+    assert.deepEqual((await second(`sets/${previousSet.id}/working`, 'PUT', { revision: 0 })).body,
+      { id: hammerVariant, working: 115, target: 120, revision: 1 });
     assert.equal((await first(`variants/${lift}`, 'PUT', { revision: 0, target: 40 })).status, 409);
     assert.equal((await first(`variants/${lift}`, 'PUT', { revision: 1, target: 40 })).body.target, 40);
+    assert.equal((await first(`variants/${hammerVariant}`, 'PUT', { revision: 1, target: 125 })).body.target, 125);
+    const lighterSet = { id: 'a1'.repeat(16), variantId: hammerVariant, weight: 105, reps: 10 };
+    assert.equal((await first('sets', 'POST', lighterSet)).status, 200);
+    assert.equal((await second('state')).body.variants.find(row => row.id === hammerVariant).target, 125);
+    assert.deepEqual((await first(`sets/${lighterSet.id}/working`, 'PUT', { revision: 2 })).body,
+      { id: hammerVariant, working: 105, target: 110, revision: 3 });
+
+    const absVariant = 'irishka-full-33-1';
+    assert.equal((await first(`variants/${absVariant}`, 'PUT', { revision: 0, target: 5 })).body.target, 5);
+    const targetCases = [
+      ['irishka-full-18-1', 25, 30, 0],
+      ['irishka-full-18-2', 10, 12, 0],
+      ['irishka-full-15-2', 40, 35, 0],
+      ['irishka-full-15-2', 2, 0, 1],
+      [absVariant, 0, 5, 1],
+      ['me-split-191-3', 20, 22, 0],
+      ['me-split-191-2', 1999, 2000, 0]
+    ];
+    const finalTargets = new Map();
+    for (const [index, [variantId, weight, target, revision]] of targetCases.entries()) {
+      const id = 'a2'.repeat(15) + index.toString(16).padStart(2, '0');
+      assert.equal((await first('sets', 'POST', { id, variantId, weight, reps: 10 })).status, 200);
+      const state = { id: variantId, working: weight, target, revision: revision + 1 };
+      assert.deepEqual((await first(`sets/${id}/working`, 'PUT', { revision })).body, state);
+      finalTargets.set(variantId, state);
+    }
     const noteEdit = { body: 'Новая заметка', revision: 0 };
     const savedNote = await first('notes/irishka-general', 'PUT', noteEdit);
     assert.equal(savedNote.status, 200);
@@ -315,7 +344,8 @@ test('оба профиля и записи предыдущей версии д
     assert.equal((await first(`notes/${customId}`, 'PUT', { body: 'Исправленная подсказка', revision: 0 })).status, 200);
     const customSet = { id: '1'.repeat(32), variantId: customVariant, weight: 45, reps: 7 };
     assert.equal((await first('sets', 'POST', customSet)).status, 200);
-    assert.equal((await first(`sets/${customSet.id}/working`, 'PUT', { revision: 0 })).body.working, 45);
+    assert.deepEqual((await first(`sets/${customSet.id}/working`, 'PUT', { revision: 0 })).body,
+      { id: customVariant, working: 45, target: 47.5, revision: 1 });
 
     const ownerFull = state => state.profiles[0].programs[1].days[0];
     const ownerMonday = state => state.profiles[0].programs[0].days[0];
@@ -368,7 +398,11 @@ test('оба профиля и записи предыдущей версии д
       assert.ok(after.sets.some(row => row.id === set.id && row.variant_id === set.variantId && row.weight === set.weight));
     }
     assert.deepEqual(after.variants.find(row => row.id === lift), { id: lift, working: 37.5, target: 40, revision: 2 });
-    assert.equal(after.variants.find(row => row.id === previousSet.variantId).working, 115);
+    assert.deepEqual(after.variants.find(row => row.id === hammerVariant),
+      { id: hammerVariant, working: 105, target: 110, revision: 3 });
+    for (const [id, state] of finalTargets) {
+      assert.deepEqual(after.variants.find(row => row.id === id), state);
+    }
     assert.equal(after.notes.find(note => note.id === 'irishka-general').body, 'Новая заметка');
     assert.equal(after.notes.find(note => note.id === customId).body, 'Исправленная подсказка');
     assert.equal(after.exercises[customId].variants[0].target, 50);
@@ -376,7 +410,8 @@ test('оба профиля и записи предыдущей версии д
     assert.equal(full.items.filter(item => item.id === 'me-split-9').length, 1);
     assert.deepEqual(full.items.map(item => item.id), arrangedIds);
     assert.deepEqual(full.removedItems, [{ id: customId, group: 'Грудь' }]);
-    assert.equal(after.variants.find(row => row.id === customVariant).working, 45);
+    assert.deepEqual(after.variants.find(row => row.id === customVariant),
+      { id: customVariant, working: 45, target: 47.5, revision: 1 });
     const restored = await writeLayout(restarted, full, [...arrangedIds.slice(0, 2), customId, ...arrangedIds.slice(2)]);
     assert.equal(restored.status, 200);
     assert.equal(ownerFull(restored.body).items[2].id, customId);
